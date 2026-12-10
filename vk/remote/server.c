@@ -5430,10 +5430,13 @@ typedef struct {
     uint8_t *cfg;
     size_t cfgn;            // SPS と PPS（エンコーダが出した並びのまま）
     int force_key, cand;
+    int broken;             // 縮めたコマが出てこなかった。stop・delete がそのまま戻らない機械がある（Adreno 840 の c2.qti.avc.encoder）ので、閉じずに捨てる
     char name[96];
 } mc_enc;
 
-static unsigned g_mc_bad; // 動かなかった候補（vid_open の cand の番号の印）。この先は飛ばす（GPU の物がだめならソフトの物）
+static unsigned g_mc_bad;       // 動かなかった候補（vid_open の cand の番号の印）。この先は飛ばす（GPU の物がだめならソフトの物）。試しのスレッドからも書くので __atomic で触る
+static int g_mc_trying = -1;    // いま試している候補。試しが時間切れのとき、これに印をつける
+static void mc_mark_bad(int cand) { if (cand >= 0) __atomic_or_fetch(&g_mc_bad, 1u << cand, __ATOMIC_SEQ_CST); }
 
 // d の NAL の種類を調べる（00 00 01 の次の 1 バイトの下 5 ビット）。7=SPS・8=PPS・5=IDR
 static void mc_scan(const uint8_t *d, size_t n, int *has7, int *has5) {
@@ -5500,6 +5503,10 @@ static void mc_cfg_from_format(mc_enc *e) {
 
 static void mc_free(mc_enc *e) {
     if (!e) return;
+    if (e->broken && e->c) {
+        vlog(JE("H.264 のエンコーダ %s は動かなかったので、閉じずに捨てる", "H.264 encoder %s did not work; abandoning it without stop/delete"), e->name);
+        e->c = NULL;
+    }
     if (e->c) {
         AMediaCodec_stop(e->c);
         AMediaCodec_delete(e->c);
@@ -5562,7 +5569,8 @@ static void *vid_open(uint32_t ew, uint32_t eh, uint32_t kbps, uint32_t fps, uin
     const char *cand[] = { want && *want ? want : NULL, NULL, "c2.android.avc.encoder", "OMX.google.h264.encoder" };
     int ok = 0;
     for (int i = (want && *want) ? 0 : 1; i < 4 && !ok; i++) {
-        if (g_mc_bad & (1u << i)) continue; // 前に動かなかった候補は飛ばす
+        if (__atomic_load_n(&g_mc_bad, __ATOMIC_SEQ_CST) & (1u << i)) continue; // 前に動かなかった候補は飛ばす
+        __atomic_store_n(&g_mc_trying, i, __ATOMIC_SEQ_CST);
         for (int pass = 0; pass < 2 && !ok; pass++) ok = mc_try(e, cand[i], pass, kbps, fps, gop);
         if (ok) e->cand = i;
     }
@@ -5581,7 +5589,7 @@ static void vid_close(void *p) { mc_free((mc_enc *) p); }
 static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride, int bgra, uint64_t idx, int key, vr_buf *out, int *iskey) {
     mc_enc *e = (mc_enc *) p;
     ssize_t ii = AMediaCodec_dequeueInputBuffer(e->c, 500000);
-    if (ii < 0) { vlog(JE("H.264 の入力の席が空かない（%d）", "No free H.264 input slot (%d)"), (int) ii); g_mc_bad |= 1u << e->cand; return 0; }
+    if (ii < 0) { vlog(JE("H.264 の入力の席が空かない（%d）", "No free H.264 input slot (%d)"), (int) ii); mc_mark_bad(e->cand); e->broken = 1; return 0; }
     size_t cap = 0;
     uint8_t *ib = AMediaCodec_getInputBuffer(e->c, (size_t) ii, &cap);
     const size_t ysz = (size_t) e->stride * e->slice, total = ysz + (size_t) e->stride * e->eh / 2;
@@ -5598,7 +5606,7 @@ static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32
         AMediaFormat_delete(pf);
     }
     const int64_t pts = (int64_t) (idx * 1000000ull / e->fps);
-    if (AMediaCodec_queueInputBuffer(e->c, (size_t) ii, 0, total, (uint64_t) pts, 0) != AMEDIA_OK) { g_mc_bad |= 1u << e->cand; return 0; }
+    if (AMediaCodec_queueInputBuffer(e->c, (size_t) ii, 0, total, (uint64_t) pts, 0) != AMEDIA_OK) { mc_mark_bad(e->cand); e->broken = 1; return 0; }
     // 出てくるまで待つ（後ろにためない）。最初のコマはエンコーダの立ち上がりで遅いので長く待つ
     const double t0 = t_ms(), limit = idx == 0 ? 3000 : 500;
     int got = 0, iskey_now = 0;
@@ -5634,7 +5642,7 @@ static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32
     }
     // 出てこなかったときは落とされたことにして、空のまま返し、次をキーフレームにする（ドライバは空のコマを飛ばす）。
     // 最初のコマが出ないなら、このエンコーダは動かない。次の候補にする
-    if (!got && idx == 0) { vlog(JE("H.264 の最初のコマが %.0f ms たっても出ない（%s）", "No first H.264 frame after %.0f ms (%s)"), t_ms() - t0, e->name); g_mc_bad |= 1u << e->cand; return 0; }
+    if (!got && idx == 0) { vlog(JE("H.264 の最初のコマが %.0f ms たっても出ない（%s）", "No first H.264 frame after %.0f ms (%s)"), t_ms() - t0, e->name); mc_mark_bad(e->cand); e->broken = 1; return 0; }
     e->force_key = !got;
     *iskey = iskey_now;
     return 1;
@@ -5658,11 +5666,42 @@ static int vid_probe_once(void) {
     return ok;
 }
 
+// 試しは別のスレッドで動かし、時間を区切る。エンコーダの中で戻らなくなる機械があり、そのまま待つと受け手が口を開けない（issue #2）。
+// 時間切れのスレッドは置いていく。後片付けは、遅れて終わった側が受け持つ（refs が 0 になった側が free）
+typedef struct { int refs, done, r; } vp_job;
+static void *vid_probe_thread(void *a) {
+    vp_job *j = (vp_job *) a;
+    int r = vid_probe_once();
+    __atomic_store_n(&j->r, r, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&j->done, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_sub_fetch(&j->refs, 1, __ATOMIC_SEQ_CST) == 0) free(j);
+    return NULL;
+}
+static int vid_probe_timed(double limit_ms) {
+    vp_job *j = calloc(1, sizeof *j);
+    if (!j) return vid_probe_once();
+    j->refs = 2;
+    __atomic_store_n(&g_mc_trying, -1, __ATOMIC_SEQ_CST);
+    pthread_t t;
+    if (pthread_create(&t, NULL, vid_probe_thread, j) != 0) { free(j); return vid_probe_once(); }
+    pthread_detach(t);
+    const double t0 = t_ms();
+    while (!__atomic_load_n(&j->done, __ATOMIC_SEQ_CST) && t_ms() - t0 < limit_ms) usleep(10000);
+    int done = __atomic_load_n(&j->done, __ATOMIC_SEQ_CST), r = done ? __atomic_load_n(&j->r, __ATOMIC_SEQ_CST) : 0;
+    if (!done) {
+        int c = __atomic_load_n(&g_mc_trying, __ATOMIC_SEQ_CST);
+        vlog(JE("H.264 の試しが %.0f ms で終わらない。この候補（%d）を捨てて次へ", "H.264 probe did not finish within %.0f ms; abandoning candidate %d"), limit_ms, c);
+        mc_mark_bad(c);
+    }
+    if (__atomic_sub_fetch(&j->refs, 1, __ATOMIC_SEQ_CST) == 0) free(j);
+    return r;
+}
+
 static int vid_probe(void) {
     if (getenv("VKR_VIDEO_OFF")) return 0;
     // だめだった候補は g_mc_bad に印がつく。次の候補（ソフトの物）で 3 回まで試す
     for (int i = 0; i < 3; i++) {
-        int r = vid_probe_once();
+        int r = vid_probe_timed(6000);
         if (r == 1) return 1;
         if (r < 0) break;
     }
