@@ -40,6 +40,7 @@ ANDROID_APK_MIN = (0, 1, 4)   # これより古い版のアプリはキットに
 AAPT2 = r'D:\android-sdk\build-tools\35.0.0\aapt2.exe'   # APK の版を読む。無ければ版の確認だけ飛ばす
 PLACE = b'PGKIT-MARK:' + b'#' * 32
 PROTO_H = os.environ.get('PGKIT_PROTO_H', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'vk', 'remote', 'proto.h'))
+PROJECT_YML = os.environ.get('PGKIT_PROJECT_YML', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'project.yml'))
 # カメラ・マイク・字幕の道具と仮想カメラ（C で組んだ物。UCRT だけを使うので VC の部品は要らない）。KITBUILD\extras\ に置く → キットの extras\
 #   webcam_rx.exe・camera_setup.exe・dshow_cam64.dll・dshow_cam32.dll は pc/cam、ipaudio.exe は pc/audio、livecap.exe は pc/livecap で組む
 MEDIA = ('webcam_rx.exe', 'ipaudio.exe', 'livecap.exe', 'camera_setup.exe', 'dshow_cam64.dll', 'dshow_cam32.dll')
@@ -702,6 +703,11 @@ rem Only the app started from this file sees the phone GPU. Nothing is written t
 rem DirectX 9, 10 and 11 games also need DXVK next to the game. Start-Android-GPU.cmd puts it there for you (it asks first).
 rem DXVK_FILTER_DEVICE_NAME=PocketGPU makes DXVK pick the phone GPU ("PocketGPU phone (...)").
 setlocal
+if "%PGPU_TEST_ELEVATED%"=="1" goto is_admin
+if "%PGPU_TEST_ELEVATED%"=="0" goto admin_ok
+net session >nul 2>&1
+if not errorlevel 1 goto is_admin
+:admin_ok
 if "%~1"=="" (
   echo Usage: pocketgpu_android.cmd "C:\path\to\app.exe"
   exit /b 1
@@ -719,11 +725,24 @@ set DISABLE_TWITCH_VULKAN_OVERLAY=1
 set DISABLE_VULKAN_OBS_CAPTURE=1
 set DISABLE_VULKAN_OW_OBS_CAPTURE=1
 %*
+exit /b %errorlevel%
+:is_admin
+echo.
+echo This window is running as administrator. Windows does not pass the GPU settings to programs that run as administrator, so the phone GPU cannot be used. Close this window and double-click the file normally (do not use Run as administrator).
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('44GT44Gu44Km44Kj44Oz44OJ44Km44Gv566h55CG6ICF44Go44GX44Gm5a6f6KGM44GV44KM44Gm44GE44G+44GZ44CCV2luZG93cyDjga/nrqHnkIbogIXjgajjgZfjgabli5XjgY/jg5fjg63jgrDjg6njg6DjgasgR1BVIOOBruioreWumuOCkua4oeOBleOBquOBhOOBn+OCgeOAgeOCueODnuODm+OBriBHUFUg44KS5L2/44GI44G+44Gb44KT44CC44GT44Gu44Km44Kj44Oz44OJ44Km44KS6ZaJ44GY44Gm44CB44OV44Kh44Kk44Or44KS5pmu6YCa44Gr44OA44OW44Or44Kv44Oq44OD44Kv44GX44Gm44GP44Gg44GV44GE77yI44CM566h55CG6ICF44Go44GX44Gm5a6f6KGM44CN44Gv5L2/44KP44Gq44GE77yJ44CC')))" 2>nul
+echo.
+if "%PGPU_NOPAUSE%"=="" pause
+exit /b 1
 '''
 
 ANDROID_CHECK = r'''@echo off
 rem PocketGPU: check that Windows can see the Android phone GPU. Run android\start_android.cmd first.
 setlocal
+if "%PGPU_TEST_ELEVATED%"=="1" goto is_admin
+if "%PGPU_TEST_ELEVATED%"=="0" goto admin_ok
+net session >nul 2>&1
+if not errorlevel 1 goto is_admin
+:admin_ok
 set "VK_ADD_DRIVER_FILES=%~dp0iphone_icd.json;%~dp0x86\iphone_icd.json"
 rem The port on this PC: the variable PGPU_PORT, else the port saved in android\port.txt by android\start_android.cmd, else 50300.
 if "%PGPU_PORT%"=="" if exist "%~dp0android\port.txt" for /f "usebackq tokens=1,* delims==" %%A in ("%~dp0android\port.txt") do if /i "%%A"=="gpu" echo %%B| findstr /r /x "[0-9][0-9]*" >nul && set "PGPU_PORT=%%B"
@@ -735,6 +754,14 @@ echo.
 echo If you see a GPU named PocketGPU phone in the list above, it works.
 echo If it is not listed, run android\start_android.cmd first.
 if "%PGPU_NOPAUSE%"=="" pause
+exit /b 0
+:is_admin
+echo.
+echo This window is running as administrator. Windows does not pass the GPU settings to programs that run as administrator, so the phone GPU cannot be used. Close this window and double-click the file normally (do not use Run as administrator).
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('44GT44Gu44Km44Kj44Oz44OJ44Km44Gv566h55CG6ICF44Go44GX44Gm5a6f6KGM44GV44KM44Gm44GE44G+44GZ44CCV2luZG93cyDjga/nrqHnkIbogIXjgajjgZfjgabli5XjgY/jg5fjg63jgrDjg6njg6DjgasgR1BVIOOBruioreWumuOCkua4oeOBleOBquOBhOOBn+OCgeOAgeOCueODnuODm+OBriBHUFUg44KS5L2/44GI44G+44Gb44KT44CC44GT44Gu44Km44Kj44Oz44OJ44Km44KS6ZaJ44GY44Gm44CB44OV44Kh44Kk44Or44KS5pmu6YCa44Gr44OA44OW44Or44Kv44Oq44OD44Kv44GX44Gm44GP44Gg44GV44GE77yI44CM566h55CG6ICF44Go44GX44Gm5a6f6KGM44CN44Gv5L2/44KP44Gq44GE77yJ44CC')))" 2>nul
+echo.
+if "%PGPU_NOPAUSE%"=="" pause
+exit /b 1
 '''
 
 # 手順だけの下書き。言い回しは鶴田さんが直す
@@ -748,6 +775,11 @@ rem DXVK (dxvk\x64 or dxvk\x32) next to the game, and never replaces another d3d
 rem The "Use as a GPU" switch in the phone app is not needed for this. Needs adb.exe, see android\README_android.txt.
 rem Only English here on purpose: a Japanese Windows reads .cmd files as Shift_JIS.
 setlocal
+if "%PGPU_TEST_ELEVATED%"=="1" goto is_admin
+if "%PGPU_TEST_ELEVATED%"=="0" goto admin_ok
+net session >nul 2>&1
+if not errorlevel 1 goto is_admin
+:admin_ok
 set "GAME=%~1"
 echo PocketGPU for Android
 echo.
@@ -826,14 +858,20 @@ exit /b 1
 :end
 pause
 exit /b 0
+:is_admin
+echo.
+echo This window is running as administrator. Windows does not pass the GPU settings to programs that run as administrator, so the phone GPU cannot be used. Close this window and double-click the file normally (do not use Run as administrator).
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Host ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('44GT44Gu44Km44Kj44Oz44OJ44Km44Gv566h55CG6ICF44Go44GX44Gm5a6f6KGM44GV44KM44Gm44GE44G+44GZ44CCV2luZG93cyDjga/nrqHnkIbogIXjgajjgZfjgabli5XjgY/jg5fjg63jgrDjg6njg6DjgasgR1BVIOOBruioreWumuOCkua4oeOBleOBquOBhOOBn+OCgeOAgeOCueODnuODm+OBriBHUFUg44KS5L2/44GI44G+44Gb44KT44CC44GT44Gu44Km44Kj44Oz44OJ44Km44KS6ZaJ44GY44Gm44CB44OV44Kh44Kk44Or44KS5pmu6YCa44Gr44OA44OW44Or44Kv44Oq44OD44Kv44GX44Gm44GP44Gg44GV44GE77yI44CM566h55CG6ICF44Go44GX44Gm5a6f6KGM44CN44Gv5L2/44KP44Gq44GE77yJ44CC')))" 2>nul
+echo.
+if "%PGPU_NOPAUSE%"=="" pause
+exit /b 1
 '''
 
 ANDROID_README = r'''PocketGPU for Android (draft)
 =============================
 
 This lets a Windows PC use the GPU of an Android phone as a Vulkan GPU. It is an experiment.
-Please do not share this kit with anyone else. Each kit is marked for one person.
-It has so far been tested only on an emulator. Your phone may crash or not work at all. That is useful to know, so please tell us.
+@@SHARE@@Fewer people have tested Android than iPhone. Your phone may crash or not work at all. That is useful to know, so please tell us.
 
 What you need
 - A Windows 10 or 11 PC (64-bit) and this kit
@@ -1059,6 +1097,15 @@ def proto_version():
     return int(m.group(1))
 
 
+def project_version():
+    # project.yml の CFBundleShortVersionString を読む（ひな形や --no-ipa のときに tools\kit.ini の app= に使う）
+    try:
+        m = re.search(r'CFBundleShortVersionString:\s*"([^"]+)"', open(PROJECT_YML, encoding='utf-8').read())
+        return m.group(1) if m else ''
+    except OSError:
+        return ''
+
+
 def apk_version(path):
     # PocketGPU アプリ（APK）の versionName。aapt2 dump badging で読む。aapt2 が無い・読めないときは None
     if not os.path.exists(AAPT2):
@@ -1201,10 +1248,12 @@ def main():
     if not a.template:
         open(os.path.join(kit, 'tools', 'update.ini'), 'w', encoding='ascii', newline='\r\n').write(
             f'url={UPDATE_URL}\ntoken={update_token}\n')
-    try:
-        app_ver = re.match(r'RpcServer-(.+)\.ipa$', os.path.basename(newest_ipa())).group(1)
-    except (OSError, ValueError):
-        app_ver = ''
+    app_ver = project_version() if (a.template or a.no_ipa) else ''
+    if not app_ver:
+        try:
+            app_ver = re.match(r'RpcServer-(.+)\.ipa$', os.path.basename(newest_ipa())).group(1)
+        except (OSError, ValueError):
+            app_ver = ''
     open(os.path.join(kit, 'tools', 'kit.ini'), 'w', encoding='ascii', newline='\r\n').write(
         f'proto={proto_version()}\napp={app_ver}\n')
     shutil.copy2(os.path.join(HERE, 'kit', 'report.ps1'), os.path.join(kit, 'report.ps1'))
@@ -1229,7 +1278,7 @@ def main():
         if not a.no_android_apk:
             shutil.copy2(a.android_apk, os.path.join(adir, 'pocketgpu.apk'))
             android_apk_sha = sha256(a.android_apk)
-        open(os.path.join(adir, 'README_android.txt'), 'w', encoding='utf-8-sig', newline='\r\n').write(ANDROID_README)
+        open(os.path.join(adir, 'README_android.txt'), 'w', encoding='utf-8-sig', newline='\r\n').write(ANDROID_README.replace('@@SHARE@@', '' if a.template else 'Please do not share this kit with anyone else. Each kit is marked for one person.\n'))
         for name, text in (('pocketgpu_android.cmd', ANDROID_LAUNCH), ('check_android.cmd', ANDROID_CHECK), ('Start-Android-GPU.cmd', ANDROID_EASY)):
             open(os.path.join(kit, name), 'w', encoding='ascii', newline='\r\n').write(text)
         # Android の記録を 1 つの zip にまとめる入口（10/15）。中身は tools\android-log.ps1。android\_common.cmd で adb とスマートフォンを見てから動く。

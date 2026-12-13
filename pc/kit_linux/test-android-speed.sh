@@ -14,7 +14,7 @@
 #   PC→スマホ・スマホ→PC の MB/s・往復 ms  adb forward tcp:口 tcp:口 を通して、nc とつなぐ（口は 47600 から順に、使用中でない物）
 #       PC→スマホ  adb shell "nc -l -s 127.0.0.1 -p 口 > /dev/null"      PC が送った量が全部届いて、スマホの nc が終わるまでの時間
 #       スマホ→PC  adb shell "head -c バイト数 /dev/zero | nc -l -s 127.0.0.1 -p 口"      PC が読み終わるまでの時間
-#       往復      adb shell "nc -l -s 127.0.0.1 -p 口 -e cat"（返ってこなければ mkfifo の形）。1 バイトを送って 1 バイトが返るまで
+#       往復      adb shell "nc -l -s 127.0.0.1 -p 口 -e cat"（返ってこなければ mkfifo の形、それも断られたら FIFO の要らない mksh の coprocess の形）。1 バイトを送って 1 バイトが返るまで
 #     -s 127.0.0.1 が断られる nc のときは、-s 無し（スマホのどの口でも待つ）でもう一度。そのときはファイルにそう書く
 #   PC→スマホの時間は、PC が送り終わって接続を閉じてから、スマホの adb shell が終わるまでを含む（bash は接続の片側だけを閉じられないため）。
 #     流す量が少ない（遅い）ときは、Windows 版より少し遅く出る
@@ -307,7 +307,7 @@ measure_from() { # スマホ→PC。$1 = 口 $2 = バイト数
     R_OK=1
     R_MBPS=$(mbps "$bytes" "$R_US")
 }
-# 往復：1 バイトを送って 1 バイトが返るまで。$1 = 口 $2 = e（nc -e cat）か fifo $3 = 回数
+# 往復：1 バイトを送って 1 バイトが返るまで。$1 = 口 $2 = e（nc -e cat）・fifo・co（mksh の coprocess。FIFO を作れない機械用）$3 = 回数
 RTT_MIN=
 RTT_MED=
 RTT_P95=
@@ -317,8 +317,12 @@ RTT_MODE=
 measure_rtt() {
     local port=$1 mode=$2 pings=$3 cmd fifo=/data/local/tmp/pgpu_rtt.fifo i warm=20 t0 t1 tstart ch rc
     local -a us=()
-    if [ "$mode" = e ]; then cmd="nc -l ${BINDOPT}-p $port -e cat"
-    else cmd="rm -f $fifo; mkfifo $fifo && cat $fifo | nc -l ${BINDOPT}-p $port > $fifo; rm -f $fifo"; fi
+    case "$mode" in
+    e) cmd="nc -l ${BINDOPT}-p $port -e cat" ;;
+    # Xiaomi（Android 15）は /data/local/tmp の mkfifo を SELinux が断る。Android の sh は mksh なので、nc を coprocess にして cat とつなぐ（FIFO は要らない）
+    co) cmd="nc -l ${BINDOPT}-p $port |& cat <&p >&p" ;;
+    *) cmd="rm -f $fifo; mkfifo $fifo && cat $fifo | nc -l ${BINDOPT}-p $port > $fifo; rm -f $fifo" ;;
+    esac
     r_open "$cmd" "$port" || return 0
     now
     tstart=$NOW
@@ -566,7 +570,12 @@ else
         PINGS=200
         case "${PGPU_SPEED_PINGS:-}" in '' | *[!0-9]* | ?????*) ;; *) [ "$PGPU_SPEED_PINGS" -ge 5 ] && PINGS=$PGPU_SPEED_PINGS ;; esac
         measure_rtt "$PORT" e "$PINGS"
-        if [ "$R_OK" != 1 ]; then measure_rtt "$PORT" fifo "$PINGS"; fi
+        if [ "$R_OK" != 1 ] && [ "$R_WHY" = server ]; then measure_rtt "$PORT" fifo "$PINGS"; fi
+        if [ "$R_OK" != 1 ] && [ "$R_WHY" = server ]; then
+            measure_rtt "$PORT" co "$PINGS"
+            # 3 つとも nc が始まらなかったときは、nc や mkfifo の生の誤りを出さずに 1 行で理由を言う
+            if [ "$R_OK" != 1 ] && [ "$R_WHY" = server ]; then R_DETAIL='this phone cannot echo through nc (no nc -e, mkfifo not allowed, no shell coprocess)'; fi
+        fi
         if [ "$R_OK" = 1 ]; then
             RTT_OK=1
             ok "$(M '往復：' 'Round trip: ')$(fmtms "$RTT_MED") ms"
@@ -621,7 +630,7 @@ adbv ADBVER 30 version
             fi
         done
         if [ "$RTT_OK" = 1 ]; then
-            echo "Round trip (1 byte): median $(fmtms "$RTT_MED") ms, min $(fmtms "$RTT_MIN"), p95 $(fmtms "$RTT_P95"), max $(fmtms "$RTT_MAX") ($RTT_N pings, $([ "$RTT_MODE" = e ] && echo 'nc -e cat' || echo fifo))"
+            echo "Round trip (1 byte): median $(fmtms "$RTT_MED") ms, min $(fmtms "$RTT_MIN"), p95 $(fmtms "$RTT_P95"), max $(fmtms "$RTT_MAX") ($RTT_N pings, $(case "$RTT_MODE" in e) echo 'nc -e cat' ;; co) echo 'nc coprocess' ;; *) echo fifo ;; esac))"
         else
             echo "Round trip: not measured (${RTT_FAIL:-no answer})"
         fi

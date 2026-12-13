@@ -37,6 +37,12 @@ function Done([int]$code) {
 }
 function Warn([string]$t) { Say-Warn $t; $script:Warned = $true }
 
+# ---- 0. 管理者チェック（最初に止める） ----
+if (Test-Elevated) {
+    Say-NG (M 'このウィンドウは管理者として実行されています。Windows は管理者として動くプログラムに GPU の設定を渡さないため、スマホの GPU を使えません。このウィンドウを閉じて、ファイルを普通にダブルクリックしてください（「管理者として実行」は使わない）。' 'This window is running as administrator. Windows does not pass the GPU settings to programs that run as administrator, so the phone GPU cannot be used. Close this window and double-click the file normally (do not use Run as administrator).')
+    Done 1
+}
+
 function Get-FileHashText([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 # ファイル名を「a と b」「a、b と c」（英語は「a and b」「a, b and c」）の形に並べる
 function Join-Names([string[]]$n, [bool]$ja) {
@@ -84,9 +90,6 @@ $exeDir = Split-Path -Parent $target
 Out-Line ((M ($GJa + ' の GPU で起動します：') ('Running on the ' + $GEn + ' GPU: ')) + $target)
 
 # ---- 1. 管理者 ----
-if (Test-Elevated) {
-    Warn (M ('このウィンドウは管理者権限で実行されています。このままでは ' + $GJa + ' の GPU を認識できません。「管理者として実行」を使わずに、ダブルクリックし直してください。') ('This window runs as administrator, so the ' + $GEn + ' GPU cannot be seen. Start it again with a normal double-click.'))
-}
 $pe = $null
 if ($target -like '*.exe') { $pe = Get-PeInfo $target }
 $adminWhy = ''

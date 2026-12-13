@@ -17,7 +17,7 @@
 #   PC→端末・端末→PC の MB/s・往復 ms      adb forward tcp:口 tcp:口 を通して、nc とつなぐ（口は 47600 から順に、予約・使用中でない物）
 #       PC→端末   adb shell "nc -l -s 127.0.0.1 -p 口 > /dev/null"      PC が送った量が全部届いて nc が終わるまでの時間
 #       端末→PC   adb shell "head -c バイト数 /dev/zero | nc -l -s 127.0.0.1 -p 口"      PC が読み終わるまでの時間
-#       往復      adb shell "nc -l -s 127.0.0.1 -p 口 -e cat"（返ってこなければ mkfifo の形）。1 バイトを送って 1 バイトが返るまで
+#       往復      adb shell "nc -l -s 127.0.0.1 -p 口 -e cat"（返ってこなければ mkfifo の形、それも断られたら FIFO の要らない mksh の coprocess の形）。1 バイトを送って 1 バイトが返るまで
 #     -s 127.0.0.1 が断られる nc のときは、-s 無し（端末のどの口でも待つ）でもう一度。そのときはファイルにそう書く
 #   adb forward は終わりに消す。前からある adb forward（受け手の口）には触らない
 # 画面とファイルに、どちらで測ったか（Measured by）を 1 行出す
@@ -412,11 +412,13 @@ function Measure-FromPhone([int]$port, [int64]$bytes) {
         if ($h) { [void](Stop-PhoneCmd $h) }
     }
 }
-# 往復：1 バイトを送って 1 バイトが返るまで。mode：'e'（nc -e cat）| 'fifo'
+# 往復：1 バイトを送って 1 バイトが返るまで。mode：'e'（nc -e cat）| 'fifo' | 'co'（mksh の coprocess。FIFO を作れない機械用）
 function Measure-Rtt([int]$port, [string]$mode, [int]$pings) {
     if ($script:Via -eq 'receiver') { return (Measure-RttRecv $port $pings) }
     $fifo = '/data/local/tmp/pgpu_rtt.fifo'
     if ($mode -eq 'e') { $cmd = 'nc -l ' + $script:BindOpt + '-p ' + $port + ' -e cat' }
+    # Xiaomi（Android 15）は /data/local/tmp の mkfifo を SELinux が断る。Android の sh は mksh なので、nc を coprocess にして cat とつなぐ（FIFO は要らない）
+    elseif ($mode -eq 'co') { $cmd = 'nc -l ' + $script:BindOpt + '-p ' + $port + ' |& cat <&p >&p' }
     else { $cmd = 'rm -f ' + $fifo + '; mkfifo ' + $fifo + ' && cat ' + $fifo + ' | nc -l ' + $script:BindOpt + '-p ' + $port + ' > ' + $fifo + '; rm -f ' + $fifo }
     $h = Start-PhoneCmd $cmd
     if (-not $h) { return @{ Ok = $false; Why = 'server'; Detail = 'could not start adb' } }
@@ -593,7 +595,12 @@ if ($port -eq 0) {
         $pings = 200
         if ($env:PGPU_SPEED_PINGS -and $env:PGPU_SPEED_PINGS -match '^\d{1,4}$' -and [int]$env:PGPU_SPEED_PINGS -ge 5) { $pings = [int]$env:PGPU_SPEED_PINGS }
         $rttRes = Measure-Rtt $port 'e' $pings
-        if (-not $rttRes.Ok -and $script:Via -eq 'nc') { $rttRes = Measure-Rtt $port 'fifo' $pings }
+        if (-not $rttRes.Ok -and $script:Via -eq 'nc' -and $rttRes.Why -eq 'server') { $rttRes = Measure-Rtt $port 'fifo' $pings }
+        if (-not $rttRes.Ok -and $script:Via -eq 'nc' -and $rttRes.Why -eq 'server') {
+            $rttRes = Measure-Rtt $port 'co' $pings
+            # 3 つとも nc が始まらなかったときは、nc や mkfifo の生の誤りを出さずに 1 行で理由を言う
+            if (-not $rttRes.Ok -and $rttRes.Why -eq 'server') { $rttRes.Detail = 'this phone cannot echo through nc (no nc -e, mkfifo not allowed, no shell coprocess)' }
+        }
         if ($rttRes.Ok) { Say-OK ((M '往復：' 'Round trip: ') + (Format-Ms $rttRes.Median) + ' ms') }
         else { Say-NG ((M '往復：' 'Round trip: ') + $(if ($rttRes.Detail) { $rttRes.Detail } else { $rttRes.Why })) }
     }
@@ -649,7 +656,7 @@ if ($port -eq 0 -or $ncProblem) {
         }
     }
     if ($rttRes -and $rttRes.Ok) {
-        $info.Add('Round trip (1 byte): median ' + (Format-Ms $rttRes.Median) + ' ms, min ' + (Format-Ms $rttRes.Min) + ', p95 ' + (Format-Ms $rttRes.P95) + ', max ' + (Format-Ms $rttRes.Max) + ' (' + $rttRes.Count + ' pings, ' + $(if ($rttRes.Mode -eq 'recv') { 'receiver' } elseif ($rttRes.Mode -eq 'e') { 'nc -e cat' } else { 'fifo' }) + ')')
+        $info.Add('Round trip (1 byte): median ' + (Format-Ms $rttRes.Median) + ' ms, min ' + (Format-Ms $rttRes.Min) + ', p95 ' + (Format-Ms $rttRes.P95) + ', max ' + (Format-Ms $rttRes.Max) + ' (' + $rttRes.Count + ' pings, ' + $(if ($rttRes.Mode -eq 'recv') { 'receiver' } elseif ($rttRes.Mode -eq 'e') { 'nc -e cat' } elseif ($rttRes.Mode -eq 'co') { 'nc coprocess' } else { 'fifo' }) + ')')
     } else {
         $info.Add('Round trip: not measured (' + $(if ($rttRes -and $rttRes.Detail) { $rttRes.Detail } else { 'no answer' }) + ')')
     }
