@@ -40,13 +40,9 @@ out "$(M 'Android のスマホの GPU を使うために、スマホに受け手
 
 # ==== 1. この PC ====
 step 1 "$(M 'この PC' 'This PC')"
-ARCH=$(uname -m)
-if [ "$ARCH" != x86_64 ]; then
-    ng "$(M "このキットは x86_64 の PC 用です。この PC は $ARCH です。" "This kit is for x86_64 PCs. This PC is $ARCH.")"
-    stop_here
-fi
-ok "$(M "${OS_NAME:-Linux}・x86_64" "${OS_NAME:-Linux}, x86_64")"
-LOG+=("      family=$FAMILY")
+check_kit_arch
+ok "$(M "${OS_NAME:-Linux}・$ARCH" "${OS_NAME:-Linux}, $ARCH")"
+LOG+=("      family=$FAMILY kit=$KIT_PLATFORM")
 [ -x "$KIT/run-on-android-gpu.sh" ] || chmod +x "$KIT/run-on-android-gpu.sh" "$KIT/run-on-iphone-gpu.sh" "$KIT/bin/pgpu-probe" 2> /dev/null
 
 # ==== 2. adb ====

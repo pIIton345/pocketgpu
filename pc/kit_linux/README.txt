@@ -1,15 +1,15 @@
 PocketGPU tester kit for Linux (draft)
 ======================================
 
-Thank you for testing. Please do not share this kit with anyone else.
-Each kit is marked for one person.
-The Linux version is new. It has been tested only with a stand-in for the iPhone, not with a real iPhone yet.
+Thank you for testing.
+@@SHARE_EN@@The Linux version is new. It has been tested only with a stand-in for the iPhone, not with a real iPhone yet.
 Please tell us what works and what does not.
 
 Have an Android phone instead of an iPhone? Skip the iPhone parts and read the section "Android phone" below.
 
 What you need
-- A 64-bit x86_64 Linux PC: Arch Linux, Ubuntu 22.04 or later, Fedora, or a Steam Deck with SteamOS 3.
+- A 64-bit Linux PC: Arch Linux, Ubuntu 22.04 or later, Fedora, or a Steam Deck with SteamOS 3.
+  Use the linux-x86_64 kit on a normal PC, and the linux-aarch64 kit on an ARM PC such as a Raspberry Pi 5.
   An X11 desktop, or a Wayland desktop with Xwayland. Windows from the iPhone GPU are shown through X11.
 - An iPhone with iOS 17 or later and a USB cable. So far it has only been tested on an iPhone 17 Pro.
   USB 3 is several times faster: a USB-C cable that supports USB 3, in a USB-C or USB 3 port on the PC.
@@ -188,20 +188,21 @@ Reporting
 - Please also tell us the distribution, the desktop, the program or game, the resolution, and what happened.
 
 Third-party software
-- lib/x86_64/libiphone_icd.so and lib/i386/libiphone_icd.so contain LZ4, bcdec and stb_image. See THIRD-PARTY.txt.
+- The driver in lib/ (libiphone_icd.so) contains LZ4, bcdec and stb_image. See THIRD-PARTY.txt.
 - FFmpeg, PipeWire and PulseAudio are not included. The programs use the ones installed on the PC.
 
 --------------------------------------------
 PocketGPU 試験用キット Linux 版。この説明は下書きです
 
-試していただき、ありがとうございます。このキットは、他の人に渡さないでください。1 人ずつ識別用の印が含まれています。
+試していただき、ありがとうございます。@@SHARE_JA@@
 Linux 版は新しく作ったものです。iPhone の代わりのプログラムでテストしただけで、実際の iPhone ではまだテストしていません。
 動作したこと、動作しなかったことを教えてください。
 
 iPhone ではなく Android のスマートフォンを使う場合は、iPhone の説明は読まずに、下の「Android のスマートフォン」を読んでください。
 
 必要なもの
-- 64 ビットの x86_64 の Linux の PC。Arch Linux、Ubuntu 22.04 以降、Fedora、または SteamOS 3 の Steam Deck
+- 64 ビットの Linux の PC。Arch Linux、Ubuntu 22.04 以降、Fedora、または SteamOS 3 の Steam Deck
+  普通の PC では linux-x86_64 版のキットを、Raspberry Pi 5 などの ARM の PC では linux-aarch64 版のキットを使ってください
   X11 のデスクトップ、または Xwayland が使える Wayland のデスクトップ。iPhone の GPU のウィンドウは X11 で表示します
 - iOS 17 以降の iPhone と USB ケーブル。今のところ、テストしたのは iPhone 17 Pro だけです
   USB 3 を使うと、転送速度が数倍になります。USB 3 に対応した USB-C ケーブルを、PC の USB-C ポートまたは USB 3 ポートに接続してください。
@@ -378,5 +379,5 @@ Steam と Proton
 - ディストリビューション、デスクトップ、プログラムやゲームの名前、解像度、何が起きたかも書いてください
 
 他の人が作ったソフトウェア
-- lib/x86_64/libiphone_icd.so と lib/i386/libiphone_icd.so には、LZ4・bcdec・stb_image が含まれています。THIRD-PARTY.txt を参照してください
+- lib/ の中のドライバ（libiphone_icd.so）には、LZ4・bcdec・stb_image が含まれています。THIRD-PARTY.txt を参照してください
 - FFmpeg・PipeWire・PulseAudio は含まれていません。PC にインストールされている物を使います

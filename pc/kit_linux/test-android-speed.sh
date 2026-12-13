@@ -639,6 +639,8 @@ adbv ADBVER 30 version
     echo '[PC]'
     echo "Linux: ${OS_NAME:-unknown}"
     echo "Kernel: $(uname -r 2> /dev/null || echo '?')"
+    echo "Architecture: $(uname -m 2> /dev/null || echo '?')"
+    echo "Kit platform: $KIT_PLATFORM"
     while IFS= read -r l; do [ -n "${l// /}" ] && [ "${l#Installed as}" = "$l" ] && echo "adb: ${l#"${l%%[![:space:]]*}"}"; done <<< "$ADBVER"
     echo
     echo 'Not collected: phone number, IMEI, accounts, phone serial number. Hidden: PC user name, PC name, adb serial number, e-mail addresses.'

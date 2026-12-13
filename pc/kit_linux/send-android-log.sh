@@ -277,6 +277,7 @@ done
     echo
     echo '[Kit]'
     echo "Folder: $KIT"
+    echo "Platform: $KIT_PLATFORM"
     if [ -r "$KIT/tools/kit.ini" ]; then
         KI=$(tr -d '\r' < "$KIT/tools/kit.ini" | grep -E '^(proto|app|platform)=' || true)
         if [ -n "$KI" ]; then while IFS= read -r l; do echo "tools/kit.ini: $l"; done <<< "$KI"; else echo 'tools/kit.ini: (empty)'; fi

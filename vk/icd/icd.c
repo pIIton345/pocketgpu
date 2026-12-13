@@ -146,15 +146,15 @@ static const struct lat_form *lat_form(void) {
             }
         }
         f = tab[k];
-        if (!known) say("IPHONE_VK_LATENCY=%s は知らない値なので default にする（default・low・old）", e);
+        if (!known) say("unknown IPHONE_VK_LATENCY=%s, using default (default, low, old)", e);
         size_t n = 0;
 #define LAT_OVER(...) do { if (n < sizeof f.over) n += (size_t) snprintf(f.over + n, sizeof f.over - n, __VA_ARGS__); } while (0)
         const char *mb = getenv("IPHONE_VK_PRESENT_MAILBOX"), *mw = getenv("IPHONE_VK_MAILBOX_WAIT");
         const char *mp = getenv("IPHONE_VK_MAILBOX_PIPE"), *lg = getenv("IPHONE_VK_PRESENT_LAG");
-        if (mb && *mb) { f.mailbox = !strcmp(mb, "app") ? 2 : atoi(mb) ? 1 : 0; LAT_OVER("%sIPHONE_VK_PRESENT_MAILBOX=%s", n ? "・" : "", mb); }
-        if (mw && *mw) { f.wait = *mw == '1'; LAT_OVER("%sIPHONE_VK_MAILBOX_WAIT=%s", n ? "・" : "", mw); }
-        if (mp && *mp) { f.pipe = *mp != '0'; LAT_OVER("%sIPHONE_VK_MAILBOX_PIPE=%s", n ? "・" : "", mp); }
-        if (lg && *lg) { f.lag = atoi(lg); if (f.lag < 0) f.lag = 0; if (f.lag > 6) f.lag = 6; LAT_OVER("%sIPHONE_VK_PRESENT_LAG=%s", n ? "・" : "", lg); }
+        if (mb && *mb) { f.mailbox = !strcmp(mb, "app") ? 2 : atoi(mb) ? 1 : 0; LAT_OVER("%sIPHONE_VK_PRESENT_MAILBOX=%s", n ? ", " : "", mb); }
+        if (mw && *mw) { f.wait = *mw == '1'; LAT_OVER("%sIPHONE_VK_MAILBOX_WAIT=%s", n ? ", " : "", mw); }
+        if (mp && *mp) { f.pipe = *mp != '0'; LAT_OVER("%sIPHONE_VK_MAILBOX_PIPE=%s", n ? ", " : "", mp); }
+        if (lg && *lg) { f.lag = atoi(lg); if (f.lag < 0) f.lag = 0; if (f.lag > 6) f.lag = 6; LAT_OVER("%sIPHONE_VK_PRESENT_LAG=%s", n ? ", " : "", lg); }
 #undef LAT_OVER
         ready = 1;
     }
@@ -166,11 +166,11 @@ static const struct lat_form *lat_form(void) {
 static void lat_form_say(void) {
     const struct lat_form *f = lat_form();
     char lag[48];
-    if (f->lag > 0) snprintf(lag, sizeof lag, "頼みを %d コマ遅らせる", f->lag);
-    else snprintf(lag, sizeof lag, "頼みを遅らせない");
-    say("窓の絵の遅れの形：%s（%s・%s）%s%s", f->name,
-        f->mailbox == 0 ? "present が返事を待つ今までの形" : f->wait ? "表示の糸が返事を受け取る・空きを待つ" : "表示の糸が返事を受け取る・空きが無ければ捨てる",
-        lag, f->over[0] ? "・上書き " : "", f->over);
+    if (f->lag > 0) snprintf(lag, sizeof lag, "delay requests by %d frame(s)", f->lag);
+    else snprintf(lag, sizeof lag, "no request delay");
+    say("present latency mode: %s (%s, %s)%s%s", f->name,
+        f->mailbox == 0 ? "legacy synchronous present" : f->wait ? "display thread receives replies, wait for slot" : "display thread receives replies, drop if full",
+        lag, f->over[0] ? ", override: " : "", f->over);
 }
 
 // このドライバの DLL を、プロセスが終わるまで外させない。
@@ -236,7 +236,7 @@ static int unloaded_at(void *addr, char *out, size_t n) {
         if ((uintptr_t) addr >= (uintptr_t) e->base && (uintptr_t) addr < (uintptr_t) e->base + e->size && (!best || e->seq > best->seq)) best = e;
     }
     if (!best) return 0;
-    snprintf(out, n, "外された %ls+0x%llx（%p〜%p・外した順番 %lu）", best->name, (unsigned long long) ((uintptr_t) addr - (uintptr_t) best->base),
+    snprintf(out, n, "unloaded %ls+0x%llx (%p-%p, unload #%lu)", best->name, (unsigned long long) ((uintptr_t) addr - (uintptr_t) best->base),
              best->base, (void *) ((uintptr_t) best->base + best->size), best->seq);
     return 1;
 }
@@ -250,7 +250,7 @@ static void addr_name(void *addr, char *out, size_t n) {
         const char *b = strrchr(name, '\\');
         snprintf(out, n, "%s+0x%llx", b ? b + 1 : name, (unsigned long long) ((uintptr_t) addr - (uintptr_t) m));
     } else if (!unloaded_at(addr, out, n)) {
-        snprintf(out, n, "%p（どの DLL にも無い）", addr);
+        snprintf(out, n, "%p (not in any DLL)", addr);
     }
 }
 
@@ -275,7 +275,7 @@ static void crash_details(EXCEPTION_POINTERS *ep) {
     uintptr_t sp = (uintptr_t) cx->Esp;
 #endif
     addr_name(thread_start(GetCurrentThread()), a, sizeof a);
-    fprintf(stderr, "[iphone-vk] 落ちた糸 %lu：始まり %s\n", GetCurrentThreadId(), a);
+    fprintf(stderr, "[iphone-vk] crashed thread %lu: start %s\n", GetCurrentThreadId(), a);
     // スタックに残っている、DLL の中（外された DLL も）を指す値。いちばん上は今戻った先のことが多い
     NT_TIB *tib = (NT_TIB *) NtCurrentTeb();
     uintptr_t top = (uintptr_t) tib->StackBase;
@@ -286,7 +286,7 @@ static void crash_details(EXCEPTION_POINTERS *ep) {
         int in = GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR) v, &m);
         if (!in && !unloaded_at(v, a, sizeof a)) continue;
         if (in) addr_name(v, a, sizeof a);
-        fprintf(stderr, "[iphone-vk]   スタック sp%+d：%s\n", (int) ((intptr_t) p - (intptr_t) sp), a);
+        fprintf(stderr, "[iphone-vk]   stack sp%+d: %s\n", (int) ((intptr_t) p - (intptr_t) sp), a);
         hits++;
     }
     // ほかの糸：始まりの関数と今いる所（止めて読む。止めている間は印字も dbghelp もしない）
@@ -319,7 +319,7 @@ static void crash_details(EXCEPTION_POINTERS *ep) {
     for (int i = 0; i < nth; i++) {
         addr_name(th[i].start, a, sizeof a);
         addr_name(th[i].pc, b, sizeof b);
-        fprintf(stderr, "[iphone-vk]   糸 %lu：始まり %s・今 %s\n", th[i].id, a, b);
+        fprintf(stderr, "[iphone-vk]   thread %lu: start %s, now %s\n", th[i].id, a, b);
     }
     // 読み込まれている DLL の範囲（K32EnumProcessModules は loader の錠を取らない）
     typedef BOOL (WINAPI *PFN_ENUM)(HANDLE, HMODULE *, DWORD, LPDWORD);
@@ -330,14 +330,14 @@ static void crash_details(EXCEPTION_POINTERS *ep) {
     HMODULE mods[512];
     DWORD need = 0;
     if (en && inf && en(GetCurrentProcess(), mods, sizeof mods, &need)) {
-        fprintf(stderr, "[iphone-vk] 読み込まれている DLL：");
+        fprintf(stderr, "[iphone-vk] loaded DLLs: ");
         for (DWORD i = 0; i < need / sizeof *mods && i < 512; i++) {
             struct { LPVOID base; DWORD size; LPVOID entry; } mi;
             char nm[MAX_PATH] = "?";
             if (!inf(GetCurrentProcess(), mods[i], &mi, sizeof mi)) continue;
             GetModuleFileNameA(mods[i], nm, sizeof nm);
             const char *s = strrchr(nm, '\\');
-            fprintf(stderr, "%s%s %p〜%p", i ? "・" : "", s ? s + 1 : nm, mi.base, (void *) ((uintptr_t) mi.base + mi.size));
+            fprintf(stderr, "%s%s %p-%p", i ? ", " : "", s ? s + 1 : nm, mi.base, (void *) ((uintptr_t) mi.base + mi.size));
         }
         fputc('\n', stderr);
     }
@@ -350,19 +350,19 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep) {
         return EXCEPTION_CONTINUE_SEARCH;
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
-    fprintf(stderr, "[iphone-vk] 落ちた：例外 0x%08lx", code);
+    fprintf(stderr, "[iphone-vk] crashed: exception 0x%08lx", code);
     if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
-        fprintf(stderr, "（%s %p）", ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "書き込み" : "読み出し",
+        fprintf(stderr, " (%s %p)", ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "write" : "read",
                 (void *) ep->ExceptionRecord->ExceptionInformation[1]);
     fputc('\n', stderr);
-    where("場所", ep->ExceptionRecord->ExceptionAddress);
+    where("location", ep->ExceptionRecord->ExceptionAddress);
     HMODULE in = NULL;
     // 番地がどの DLL の中でもないとき（外された DLL に戻ったなど）は、下の呼び出し元（記録係そのもの）は役に立たないので、くわしく書く
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             (LPCSTR) ep->ExceptionRecord->ExceptionAddress, &in)) {
         char a[320];
         addr_name(ep->ExceptionRecord->ExceptionAddress, a, sizeof a);
-        fprintf(stderr, "[iphone-vk] 落ちた番地：%s\n", a);
+        fprintf(stderr, "[iphone-vk] crash address: %s\n", a);
         fflush(stderr);
         crash_details(ep);
         fflush(stderr);
@@ -370,7 +370,7 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep) {
     }
     void *fr[40];
     USHORT n = RtlCaptureStackBackTrace(0, 40, fr, NULL);
-    for (USHORT i = 0; i < n; i++) where("  呼び出し元", fr[i]);
+    for (USHORT i = 0; i < n; i++) where("  caller", fr[i]);
     fflush(stderr);
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -391,7 +391,7 @@ __attribute__((constructor)) static void install_crash_handler(void) {
 static void crash_signal(int sig, siginfo_t *si, void *uc) {
     (void) uc;
     (void) si;
-    static const char head[] = "[iphone-vk] 落ちた：シグナル ";
+    static const char head[] = "[iphone-vk] crashed: signal ";
     char num[16];
     int n = 0, v = sig;
     do { num[n++] = (char) ('0' + v % 10); v /= 10; } while (v && n < 15);
@@ -535,87 +535,87 @@ static int g_lso_fix;
 static void print_stats(void) {
     uint64_t ts = 0, tc = 0, tb = 0;
     double tw = 0;
-    fprintf(stderr, "\n[iphone-vk] 命令の数（送りっぱなし / 返事を待った / 送ったバイト / 待った ms）\n");
+    fprintf(stderr, "\n[iphone-vk] RPC stats (async / sync / bytes sent / wait ms)\n");
     for (int i = 1; i < VR_OP_COUNT; i++) {
         if (!g_stat.sends[i] && !g_stat.calls[i]) continue;
         fprintf(stderr, "  %-24s %9llu %9llu %13llu %10.1f\n", OP_NAME[i] ? OP_NAME[i] : "?", (unsigned long long) g_stat.sends[i],
                 (unsigned long long) g_stat.calls[i], (unsigned long long) g_stat.bytes[i], g_stat.wait_ms[i]);
         ts += g_stat.sends[i]; tc += g_stat.calls[i]; tb += g_stat.bytes[i]; tw += g_stat.wait_ms[i];
     }
-    fprintf(stderr, "  %-24s %9llu %9llu %13llu %10.1f\n", "合計", (unsigned long long) ts, (unsigned long long) tc, (unsigned long long) tb, tw);
+    fprintf(stderr, "  %-24s %9llu %9llu %13llu %10.1f\n", "total", (unsigned long long) ts, (unsigned long long) tc, (unsigned long long) tb, tw);
     if (g_stat.vframes)
-        fprintf(stderr, "  H.264 で受け取った中身のあるコマ %llu・最初の %llu コマの検算 %08x\n", (unsigned long long) g_stat.vframes,
+        fprintf(stderr, "  H.264 non-empty frames received %llu, checksum of first %llu frames %08x\n", (unsigned long long) g_stat.vframes,
                 (unsigned long long) (g_stat.vframes < 150 ? g_stat.vframes : 150), g_stat.vhash);
     {
         // まとめたあと、線に出た命令の数（VR_CAP_BATCH）
         uint64_t all = 0;
         for (int i = 1; i < VR_OP_COUNT; i++) all += g_stat.wmsg[i];
-        fprintf(stderr, "  線に出た命令：MEM_WRITE %llu・MEM_WRITE_SPANS %llu（範囲 %llu）・ALLOC_DESCRIPTOR_SETS %llu・UPDATE_DESCRIPTOR_SETS %llu・全部 %llu\n",
+        fprintf(stderr, "  wire commands: MEM_WRITE %llu, MEM_WRITE_SPANS %llu (spans %llu), ALLOC_DESCRIPTOR_SETS %llu, UPDATE_DESCRIPTOR_SETS %llu, total %llu\n",
                 (unsigned long long) g_stat.wmsg[VR_MEM_WRITE], (unsigned long long) g_stat.wmsg[VR_MEM_WRITE_SPANS], (unsigned long long) g_stat.spans,
                 (unsigned long long) g_stat.wmsg[VR_ALLOC_DESCRIPTOR_SETS], (unsigned long long) g_stat.wmsg[VR_UPDATE_DESCRIPTOR_SETS], (unsigned long long) all);
     }
-    fprintf(stderr, "  受け取ったバイト %llu・まとめて送った回数 %llu\n", (unsigned long long) g_stat.bytes_in, (unsigned long long) g_stat.flushes);
+    fprintf(stderr, "  bytes received %llu, flushes %llu\n", (unsigned long long) g_stat.bytes_in, (unsigned long long) g_stat.flushes);
     {
-        static const char *why[6] = { "storage buffer", "buffer への写し", "fill・update", "画像から buffer へ", "query の結果", "そのほか" };
+        static const char *why[6] = { "storage buffer", "buffer copy", "fill/update", "image->buffer", "query results", "other" };
         uint64_t any = 0;
         for (int k = 0; k < 6; k++) any += g_stat.wr_n[k];
         if (any) {
-            fprintf(stderr, "  GPU が書くかもしれない範囲（記録した回数・MB）：");
+            fprintf(stderr, "  potential GPU write ranges (recorded count / MB): ");
             for (int k = 0; k < 6; k++)
-                if (g_stat.wr_n[k]) fprintf(stderr, "%s %llu 回 %.1f MB・", why[k], (unsigned long long) g_stat.wr_n[k], g_stat.wr_bytes[k] / 1048576.0);
+                if (g_stat.wr_n[k]) fprintf(stderr, "%s %llu (%.1f MB), ", why[k], (unsigned long long) g_stat.wr_n[k], g_stat.wr_bytes[k] / 1048576.0);
             fprintf(stderr, "\n");
         }
     }
-    fprintf(stderr, "  書き込み監視 %llu 回 %.1f ms 書いたページ %llu / 引き取り %.1f ms\n", (unsigned long long) g_stat.ww_calls, g_stat.ww_ms,
+    fprintf(stderr, "  write-watch %llu calls %.1f ms, dirty pages %llu / readback %.1f ms\n", (unsigned long long) g_stat.ww_calls, g_stat.ww_ms,
             (unsigned long long) g_stat.ww_pages, g_stat.rb_ms);
     if (g_u1.pv || g_u1.ub_sets || g_u1.whole)
-        fprintf(stderr, "  u1：push constant のアドレス %lld 回・submit で足した 読む範囲 %lld・書く範囲 %lld・メモリ全体に広げた submit %lld・"
-                        "結んだあとに書かれた set %lld 回（descriptor %lld 個）\n",
+        fprintf(stderr, "  u1: push constant addr %lld, submit added read ranges %lld, write ranges %lld, full-mem submits %lld, "
+                        "post-bind set writes %lld (descriptors %lld)\n",
                 (long long) g_u1.pv, (long long) g_u1.rd_n, (long long) g_u1.wr_n, (long long) g_u1.whole, (long long) g_u1.ub_sets, (long long) g_u1.ub_ents);
     lz_print();
     if (g_stat.rp_begin) {
         double per = g_stat.presents ? (double) g_stat.presents : 1;
-        fprintf(stderr, "  描く区切り（render pass）%llu 回（1 コマ %.1f 回）・読み込む attachment %llu・書き戻す %llu・消して始める %llu・"
-                        "（うち深さ 読み込み %llu・書き戻し %llu）・すぐ前と同じ framebuffer に続けて %llu 回・読み書きした画素 1 コマ %.1f M\n", (unsigned long long) g_stat.rp_begin, g_stat.rp_begin / per,
+        fprintf(stderr, "  render passes %llu (%.1f/frame), LOAD attachments %llu, STORE %llu, CLEAR %llu, "
+                        "(depth LOAD %llu, STORE %llu), consecutive same-framebuffer %llu, rw pixels %.1f M/frame\n", (unsigned long long) g_stat.rp_begin, g_stat.rp_begin / per,
                 (unsigned long long) g_stat.rp_load, (unsigned long long) g_stat.rp_store, (unsigned long long) g_stat.rp_clear,
                 (unsigned long long) g_stat.rp_dload, (unsigned long long) g_stat.rp_dstore, (unsigned long long) g_stat.rp_same, g_stat.rp_px / per / 1e6);
     }
     if (ls_on()) ls_print();
-    if (g_lso_n[0] || g_lso_n[1]) fprintf(stderr, "  load_store_op_none：アプリが渡した NONE は LOAD %ld 個・STORE %ld 個（%s）\n", g_lso_n[0], g_lso_n[1], g_lso_fix ? "LOAD・STORE に直して送った" : "そのまま送った");
-    fprintf(stderr, "  往復せずに済ませた待ち %llu\n", (unsigned long long) g_stat.skipped);
+    if (g_lso_n[0] || g_lso_n[1]) fprintf(stderr, "  load_store_op_none: app passed NONE for LOAD %ld, STORE %ld (%s)\n", g_lso_n[0], g_lso_n[1], g_lso_fix ? "rewritten to LOAD/STORE" : "sent as-is");
+    fprintf(stderr, "  waits skipped without round-trip %llu\n", (unsigned long long) g_stat.skipped);
     // 数えの形は prev/pertok.py・prev/batch.py が読む（引き取りの往復 N 回…：返事の頭まで X ms…・中身 Y ms）。
     // 「引き取りの往復」は、fence を待ったときに GPU が書いた範囲を read_back_many で読み戻した回数（= 往復の回数）。
     if (g_stat.rb_rounds)
-        fprintf(stderr, "  引き取りの往復 %llu 回（MEM_READ %llu 通・%llu バイト）：返事の頭まで %.1f ms（1 回 %.2f ms）・中身 %.1f ms（1 回 %.2f ms）\n",
+        fprintf(stderr, "  readback round-trips %llu (MEM_READ %llu msgs, %llu bytes): header wait %.1f ms (%.2f ms/call), body %.1f ms (%.2f ms/call)\n",
                 (unsigned long long) g_stat.rb_rounds, (unsigned long long) g_stat.rb_reqs, (unsigned long long) g_stat.rb_bytes,
                 g_stat.rb_head_ms, g_stat.rb_head_ms / (double) g_stat.rb_rounds, g_stat.rb_body_ms,
                 g_stat.rb_body_ms / (double) g_stat.rb_rounds);
     if (g_stat.ext_in || g_stat.push_in)
-        fprintf(stderr, "  返事の尾：尾 %llu（番号を進めた %llu）・押し出し %llu（進めた %llu）・押し出しを待った %llu 回 %.1f ms・念のため聞いた %llu・"
-                        "query を往復せず「まだ」 %llu\n",
+        fprintf(stderr, "  reply tail: tails %llu (advanced %llu), pushes %llu (advanced %llu), push waits %llu (%.1f ms), fallback polls %llu, "
+                        "query not-ready without round-trip %llu\n",
                 (unsigned long long) g_stat.ext_in, (unsigned long long) g_stat.ext_adv, (unsigned long long) g_stat.push_in,
                 (unsigned long long) g_stat.push_adv, (unsigned long long) g_stat.push_waits, g_stat.push_wait_ms,
                 (unsigned long long) g_stat.push_req, (unsigned long long) g_stat.q_nr_done);
     if (g_stat.presents)
-        fprintf(stderr, "  present %llu 回 %.1f ms（うち窓に描く %llu 回 %.1f ms）\n", (unsigned long long) g_stat.presents, g_stat.present_ms,
+        fprintf(stderr, "  present %llu calls %.1f ms (window draws %llu, %.1f ms)\n", (unsigned long long) g_stat.presents, g_stat.present_ms,
                 (unsigned long long) g_stat.blits, g_stat.blit_ms);
-    if (g_stat.heat_max) fprintf(stderr, "  iPhone の熱：いちばん熱かったのは %d（0 ふつう〜3 とても熱い）\n", g_stat.heat_max);
-    if (g_stat.avail_seen) fprintf(stderr, "  受け手の使えるメモリ：いちばん減ったときで %u MB\n", g_stat.avail_min);
-    if (g_kit_mark[11] != '#') fprintf(stderr, "  配った印：%.32s\n", (const char *) g_kit_mark + 11);
+    if (g_stat.heat_max) fprintf(stderr, "  iPhone thermal peak: %d (0 nominal - 3 critical)\n", g_stat.heat_max);
+    if (g_stat.avail_seen) fprintf(stderr, "  receiver available memory min: %u MB\n", g_stat.avail_min);
+    if (g_kit_mark[11] != '#') fprintf(stderr, "  kit mark: %.32s\n", (const char *) g_kit_mark + 11);
     if (g_stat.presents > 1)
-        fprintf(stderr, "  最初の present からのプロセスの CPU %.0f ms（present 1 回 %.2f ms）\n", proc_cpu_ms() - g_stat.cpu0,
+        fprintf(stderr, "  process CPU since first present: %.0f ms (%.2f ms/present)\n", proc_cpu_ms() - g_stat.cpu0,
                 (proc_cpu_ms() - g_stat.cpu0) / (double) (g_stat.presents - 1));
     if (g_stat.lat_n)
-        fprintf(stderr, "  present から窓に出るまで：平均 %.1f ms・いちばん長い %.1f ms（%llu 枚）\n", g_stat.lat_sum / (double) g_stat.lat_n,
+        fprintf(stderr, "  present-to-window latency: avg %.1f ms, max %.1f ms (%llu frames)\n", g_stat.lat_sum / (double) g_stat.lat_n,
                 g_stat.lat_max, (unsigned long long) g_stat.lat_n);
     if (g_stat.pack_in)
-        fprintf(stderr, "  LZ4 で縮めた：%llu バイトを %llu バイトに・%.1f ms\n", (unsigned long long) g_stat.pack_in,
+        fprintf(stderr, "  LZ4 compressed: %llu -> %llu bytes in %.1f ms\n", (unsigned long long) g_stat.pack_in,
                 (unsigned long long) g_stat.pack_out, g_stat.pack_ms);
     if (g_stat.wdiff_pages)
-        fprintf(stderr, "  違う所だけ送ったページ %llu・送ったバイト %llu・丸ごとなら %llu\n", (unsigned long long) g_stat.wdiff_pages,
+        fprintf(stderr, "  diff-sent pages %llu, bytes sent %llu (full would be %llu)\n", (unsigned long long) g_stat.wdiff_pages,
                 (unsigned long long) g_stat.wdiff_sent, (unsigned long long) g_stat.wdiff_pages * PAGE);
     if (g_stat.code_n || g_stat.code_same)
-        fprintf(stderr, "  縮めて送った平面 %llu 回：%llu バイトを %llu バイトに（%.2f 倍）・縮めるのに %.1f ms・同じ中身で送らなかった行 %llu バイト\n",
+        fprintf(stderr, "  coded planes sent %llu: %llu -> %llu bytes (%.2fx), encode %.1f ms, unchanged rows skipped %llu bytes\n",
                 (unsigned long long) g_stat.code_n, (unsigned long long) g_stat.code_in, (unsigned long long) g_stat.code_out,
                 g_stat.code_out ? (double) g_stat.code_in / (double) g_stat.code_out : 0.0, g_stat.code_ms, (unsigned long long) g_stat.code_same);
 }
@@ -707,11 +707,11 @@ static void stat_tick(void) {
             }
         l_bytes[i] = g_stat.bytes[i];
     }
-    fprintf(stderr, "[iphone-vk] 毎秒（%.1f 秒）：命令 %.1f MB・線に出た %.1f MB（LZ4 の前→後 %.1f→%.1f）・受け取った %.1f MB・送った回数 %.0f", dt, tot / dt / 1e6,
+    fprintf(stderr, "[iphone-vk] per-sec (%.1f s): cmd %.1f MB, wire %.1f MB (LZ4 %.1f->%.1f), rx %.1f MB, sends %.0f", dt, tot / dt / 1e6,
             (g_stat.wire_out - l_wire) / dt / 1e6, (g_stat.pack_in - l_pin) / dt / 1e6, (g_stat.pack_out - l_pout) / dt / 1e6,
             (g_stat.bytes_in - l_in) / dt / 1e6, (g_stat.flushes - l_flush) / dt);
     for (int k = 0; k < 3; k++)
-        if (best[k]) fprintf(stderr, "・%s %.1f MB", OP_NAME[bi[k]] ? OP_NAME[bi[k]] : "?", best[k] / dt / 1e6);
+        if (best[k]) fprintf(stderr, ", %s %.1f MB", OP_NAME[bi[k]] ? OP_NAME[bi[k]] : "?", best[k] / dt / 1e6);
     fprintf(stderr, "\n");
     {
         // 返事を待った往復と、その待ち（毎秒）。待ちの長い上位 4 つ
@@ -729,10 +729,10 @@ static void stat_tick(void) {
                 }
             l_wait[i] = g_stat.wait_ms[i]; l_calls[i] = g_stat.calls[i];
         }
-        fprintf(stderr, "[iphone-vk]   往復 毎秒 %.0f 回・待ち 毎秒 %.0f ms（send %.0f ms・LZ4 %.0f ms）：", csum / dt, wsum / dt,
+        fprintf(stderr, "[iphone-vk]   sync %.0f/s, wait %.0f ms/s (send %.0f ms, LZ4 %.0f ms):", csum / dt, wsum / dt,
                 (g_stat.send_ms - l_send) / dt, (g_stat.pack_ms - l_packms) / dt);
         for (int k = 0; k < 4; k++)
-            if (wms[k] > 0) fprintf(stderr, " %s %.0f回 %.0fms", OP_NAME[wi[k]] ? OP_NAME[wi[k]] : "?", wc[k] / dt, wms[k] / dt);
+            if (wms[k] > 0) fprintf(stderr, " %s %.0fx %.0fms", OP_NAME[wi[k]] ? OP_NAME[wi[k]] : "?", wc[k] / dt, wms[k] / dt);
         fprintf(stderr, "\n");
         l_send = g_stat.send_ms; l_packms = g_stat.pack_ms;
     }
@@ -741,7 +741,7 @@ static void stat_tick(void) {
         int any = 0;
         for (int i = 0; i < 24; i++)
             if (g_b2i[i].n > (uint64_t) dt) { /* 毎秒 1 回以上のものだけ */
-                if (!any) fprintf(stderr, "[iphone-vk]   buffer→image の写し（毎秒の回数）：");
+                if (!any) fprintf(stderr, "[iphone-vk]   buffer->image copies (/s):");
                 any = 1;
                 fprintf(stderr, " fmt%u %ux%u ×%.1f", g_b2i[i].fmt, g_b2i[i].w, g_b2i[i].h, g_b2i[i].n / dt);
             }
@@ -751,7 +751,7 @@ static void stat_tick(void) {
     }
     if (g_stat.code_n != l_cn) {
         uint64_t ci = g_stat.code_in - l_cin, co = g_stat.code_out - l_cout;
-        fprintf(stderr, "[iphone-vk]   平面を縮めた（毎秒）：%.1f 回・%.1f MB → %.1f MB（%.2f 倍）・縮める %.0f ms\n", (g_stat.code_n - l_cn) / dt, ci / dt / 1e6, co / dt / 1e6,
+        fprintf(stderr, "[iphone-vk]   coded planes (/s): %.1f, %.1f MB -> %.1f MB (%.2fx), encode %.0f ms\n", (g_stat.code_n - l_cn) / dt, ci / dt / 1e6, co / dt / 1e6,
                 co ? (double) ci / (double) co : 0.0, (g_stat.code_ms - l_cms) / dt);
     }
     l_cn = g_stat.code_n; l_cin = g_stat.code_in; l_cout = g_stat.code_out; l_cms = g_stat.code_ms;
@@ -885,14 +885,14 @@ static void send_packed(vr_buf *pk, const uint8_t *p, size_t n) {
             g_stat.pack_out += (uint64_t) cl + 12;
             g_stat.wire_out += (uint64_t) cl + 12;
             double ts0 = now_ms();
-            if (!vr_send_all(g_sock, pk->p, (size_t) cl + 12)) conn_lost("送る所");
+            if (!vr_send_all(g_sock, pk->p, (size_t) cl + 12)) conn_lost("send");
             g_stat.send_ms += now_ms() - ts0;
             return;
         }
     }
     g_stat.wire_out += n;
     double ts1 = now_ms();
-    if (!vr_send_all(g_sock, p, n)) conn_lost("送る所");
+    if (!vr_send_all(g_sock, p, n)) conn_lost("send");
     g_stat.send_ms += now_ms() - ts1;
 }
 
@@ -942,7 +942,7 @@ static DWORD WINAPI sq_thread(LPVOID arg) {
             if (it.raw) {
                 g_stat.wire_out += it.n;
                 double t0 = now_ms();
-                if (!vr_send_all(g_sock, it.p, it.n)) conn_lost("送る所");
+                if (!vr_send_all(g_sock, it.p, it.n)) conn_lost("send");
                 g_stat.send_ms += now_ms() - t0;
             } else {
                 send_packed(&pk, it.p, it.n);
@@ -1054,8 +1054,8 @@ static unsigned qnr_slot(uint64_t qp, uint32_t q) {
 static SRWLOCK g_qnr_lock = SRWLOCK_INIT;
 static uint64_t g_qnr_hits; // 往復せずに「まだ」と答えた回数
 static void qnr_print(void) {
-    if (g_qnr_hits) fprintf(stderr, "[iphone-vk] query の「まだ」を往復せずに答えた回数 %llu\n", (unsigned long long) g_qnr_hits);
-    fprintf(stderr, "[iphone-vk] query を往復して読んだ理由：覚えが無い %llu・submit が増えた %llu・書き手が変わった %llu\n",
+    if (g_qnr_hits) fprintf(stderr, "[iphone-vk] query not-ready answered locally %llu\n", (unsigned long long) g_qnr_hits);
+    fprintf(stderr, "[iphone-vk] query round-trip reasons: uncached %llu, new submit %llu, writer changed %llu\n",
             (unsigned long long) g_qnr_miss_none, (unsigned long long) g_qnr_miss_sub, (unsigned long long) g_qnr_miss_w);
 }
 static int qnr_on(void) {
@@ -1126,7 +1126,7 @@ static void rpc_send_raw(uint32_t op, const uint8_t *msg, size_t n) {
         } else {
             g_stat.wire_out += n;
             double t0 = now_ms();
-            if (!vr_send_all(g_sock, msg, n)) conn_lost("送る所");
+            if (!vr_send_all(g_sock, msg, n)) conn_lost("send");
             g_stat.send_ms += now_ms() - t0;
         }
     }
@@ -1154,8 +1154,8 @@ static void dr_kill_locked(void) {
 // つながりが切れたことにする。最初の 1 回だけ書く（IPHONE_VK_LOG が無くても書く）
 static void conn_lost(const char *what) {
     if (!g_dead) {
-        fprintf(stderr, "[iphone-vk] 受け手とのつながりが切れた（%s）。この先は全部失敗にする\n", what);
-        g_lost_text = L"iPhone とのつながりが切れました";
+        fprintf(stderr, "[iphone-vk] connection to receiver lost (%s); failing subsequent calls\n", what);
+        g_lost_text = L"Connection to iPhone was lost";
         banner(g_lost_text);
     }
     g_dead = 1;
@@ -1175,19 +1175,19 @@ static double giveup_sec(void) {
     return v;
 }
 static void giveup_say(double sec) {
-    fprintf(stderr, "[iphone-vk] 受け手の返事が %.0f 秒なかったので、切れたことにする（IPHONE_VK_GIVEUP で変える）\n", sec);
+    fprintf(stderr, "[iphone-vk] no reply from receiver for %.0f s; marking connection lost (override with IPHONE_VK_GIVEUP)\n", sec);
     fprintf(stderr, "[iphone-vk] No reply from the receiver for %.0f s, treating the connection as lost (change with IPHONE_VK_GIVEUP)\n", sec);
 }
 
 // 受け手が「iPhone のアプリが後ろに回った」と返した（VR_RES_BACKGROUND）。最初の 1 回だけ書く（IPHONE_VK_LOG が無くても書く）
 static void bg_lost(void) {
     if (!g_dead) {
-        fprintf(stderr, "[iphone-vk] iPhone のアプリが後ろに回りました。前に出してからゲームを起動し直してください\n");
+        fprintf(stderr, "[iphone-vk] iPhone app went to the background; bring it to the foreground and restart the game\n");
         fprintf(stderr, "[iphone-vk] The iPhone app went to the background. Bring it to the front, then restart the game.\n");
-        fprintf(stderr, "[iphone-vk] アクセスガイドでアプリを前に固定すると、後ろに回りにくくなります（設定 > アクセシビリティ > アクセスガイド）\n");
+        fprintf(stderr, "[iphone-vk] Tip: enable Guided Access to keep the app in the foreground (Settings > Accessibility > Guided Access)\n");
         fprintf(stderr, "[iphone-vk] Guided Access keeps the app in front (Settings > Accessibility > Guided Access).\n");
         // 帯の文は仮。画面の文章は CEO が書く
-        g_lost_text = L"iPhone のアプリが後ろに回りました。前に出してからゲームを起動し直してください";
+        g_lost_text = L"iPhone app went to the background. Bring it to the foreground and restart the game.";
         banner(g_lost_text);
     }
     g_dead = 1;
@@ -1198,9 +1198,9 @@ static void bg_lost(void) {
 // 前は進み具合の答えの失敗を見ず、fence を本当の進み具合で待つアプリ（DXVK）は進まない番号を待ち続けた
 static void gpu_lost_reply(int32_t r) {
     if (!g_dead) {
-        fprintf(stderr, "[iphone-vk] 受け手が GPU を使えなくなった (%d)。この先は全部失敗にする\n", r);
+        fprintf(stderr, "[iphone-vk] receiver lost GPU access (%d); failing subsequent calls\n", r);
         fprintf(stderr, "[iphone-vk] The receiver can no longer use the GPU (%d). Everything fails from now on\n", r);
-        g_lost_text = L"iPhone の GPU を使えなくなりました";
+        g_lost_text = L"iPhone GPU is no longer available";
         banner(g_lost_text);
     }
     g_dead = 1;
@@ -1235,7 +1235,7 @@ static void banner(const wchar_t *t) {
 // 帯の文は仮。画面の文章は CEO が書く
 static void stall_banner(double sec) {
     wchar_t t[128];
-    swprintf(t, 128, L"iPhone の返事を待っています（%.0f 秒）", sec);
+    swprintf(t, 128, L"Waiting for iPhone reply (%.0f s)", sec);
     banner(t);
 }
 
@@ -1255,30 +1255,30 @@ static int recv_head_raw(uint32_t h[2], uint32_t op) {
         if (!t0) t0 = now_ms() - 1000;
         double sec = (now_ms() - t0) / 1000;
         if (sec >= quiet && (!warned || sec - warned >= 10)) {
-            fprintf(stderr, "[iphone-vk] 受け手の返事が %.0f 秒ない（命令 %u）。GPU の仕事が長いか、iPhone の受け手のアプリが後ろに回っている\n", sec, op);
+            fprintf(stderr, "[iphone-vk] no reply from receiver for %.0f s (op %u); GPU work may be slow or iPhone app is in background\n", sec, op);
             warned = sec;
             g_stalled = 1;
         }
         if (g_stalled) stall_banner(sec);
         if (giveup > 0 && sec >= giveup) {
             giveup_say(sec);
-            conn_lost("返事を待ちきれなかった");
+            conn_lost("reply timeout");
             return 0;
         }
     }
     int ok = rx_recv_all(h, 8);
     if (g_stalled) {
         g_stalled = 0;
-        fprintf(stderr, "[iphone-vk] 受け手の返事が戻った（%.1f 秒止まっていた）\n", (now_ms() - t0) / 1000);
+        fprintf(stderr, "[iphone-vk] receiver reply resumed (paused %.1f s)\n", (now_ms() - t0) / 1000);
 #ifdef _WIN32
         if (g_stall_hwnd) InvalidateRect(g_stall_hwnd, NULL, FALSE);
 #endif
     }
-    if (!ok) conn_lost("返事を待っている所");
+    if (!ok) conn_lost("waiting for reply");
     // 返事の長さは受け手の言うまま確保するので、ありえない大きさなら切る（読み出しは 64 MB ずつ・窓の絵は数 MB）
     if (ok && h[1] > (512u << 20)) {
-        say("受け手の返事が大きすぎる（%u バイト）", h[1]);
-        conn_lost("返事の長さ");
+        say("receiver reply too large (%u bytes)", h[1]);
+        conn_lost("reply size");
         ok = 0;
     }
     return ok;
@@ -1422,7 +1422,7 @@ static void rx_result_locked(uint32_t h[2]) {
     g_rx_last = now_ms();
     if (g_stalled) {
         g_stalled = 0;
-        fprintf(stderr, "[iphone-vk] 受け手の返事が戻った\n");
+        fprintf(stderr, "[iphone-vk] receiver reply resumed\n");
 #ifdef _WIN32
         if (g_stall_hwnd) InvalidateRect(g_stall_hwnd, NULL, FALSE);
 #endif
@@ -1452,14 +1452,14 @@ static int rx_head(uint32_t h[2], uint32_t op, int wait) {
                     if (hl <= (1u << 20) && rx_incomplete(av, hd + hl)) { rx_stage(hd + hl); return 2; }
                 }
             }
-            if (!rx_recv_all(h, 8)) { conn_lost("返事を読む所"); return 0; }
-            if (h[1] > (512u << 20)) { say("受け手の返事が大きすぎる（%u バイト）", h[1]); conn_lost("返事の長さ"); return 0; }
+            if (!rx_recv_all(h, 8)) { conn_lost("reading reply"); return 0; }
+            if (h[1] > (512u << 20)) { say("receiver reply too large (%u bytes)", h[1]); conn_lost("reply size"); return 0; }
         } else if (!recv_head_raw(h, op)) {
             return 0;
         }
         if (!g_ext_on || g_rx_seq < g_rx_ext_from) { g_rx_seq++; rx_result_locked(h); return 1; }
         uint8_t x[VR_EXT_BYTES];
-        if (!rx_recv_all(x, sizeof x)) { conn_lost("返事の尾"); return 0; }
+        if (!rx_recv_all(x, sizeof x)) { conn_lost("reply tail"); return 0; }
         uint64_t done;
         uint32_t seq, ep;
         memcpy(&done, x, 8);
@@ -1469,16 +1469,16 @@ static int rx_head(uint32_t h[2], uint32_t op, int wait) {
         g_rx_last = now_ms();
         if (seq == VR_PUSH_SEQ) {
             // 頭が [1, 0] なら「これ以降は知らせない」（受け手の見張りの一覧が満ちた・GPU を失った）。進み具合の問い合わせに戻る
-            if (h[1] || h[0] > 1) { say("押し出しの知らせの形がおかしい（%u・%u）", h[0], h[1]); conn_lost("押し出しの形"); return 0; }
-            if (h[0] == 1 && g_push) { g_push = 0; say("受け手が終わった submit の押し出しをやめた。進み具合を聞くやり方に戻る"); }
+            if (h[1] || h[0] > 1) { say("malformed push notification (%u, %u)", h[0], h[1]); conn_lost("push format"); return 0; }
+            if (h[0] == 1 && g_push) { g_push = 0; say("receiver disabled submit-completion push; falling back to polling"); }
             g_stat.push_in++;
             g_stat.bytes_in += 8;
             note_done(done, ep, 1);
             continue;
         }
         if (seq != g_rx_seq) {
-            say("返事の順番が合わない（受け手の通し番号 %u・読んだ数 %u・命令 %u）", seq, g_rx_seq, op);
-            conn_lost("返事の取り違え");
+            say("reply sequence mismatch (receiver seq %u, expected %u, op %u)", seq, g_rx_seq, op);
+            conn_lost("reply out of order");
             return 0;
         }
         g_rx_seq++;
@@ -1506,7 +1506,7 @@ static void stall_check_locked(void) {
     double quiet = g_stall_hwnd ? 3 : 20;
     if (sec < quiet) { warned = 0; return; }
     if (!warned || sec - warned >= 10) {
-        fprintf(stderr, "[iphone-vk] 受け手の返事が %.0f 秒ない。GPU の仕事が長いか、iPhone の受け手のアプリが後ろに回っている\n", sec);
+        fprintf(stderr, "[iphone-vk] no reply from receiver for %.0f s; GPU work may be slow or iPhone app is in background\n", sec);
         warned = sec;
         g_stalled = 1;
     }
@@ -1514,7 +1514,7 @@ static void stall_check_locked(void) {
     double giveup = giveup_sec();
     if (giveup > 0 && sec >= giveup) {
         giveup_say(sec);
-        conn_lost("返事を待ちきれなかった");
+        conn_lost("reply timeout");
         g_pend_n = 0; g_prog_out = 0; g_status_out = 0; dr_kill_locked();
     }
 }
@@ -1532,7 +1532,7 @@ static int pend_read_one_locked(int wait) {
         g_status_out = 0;
         if (!got) return 0;
         uint8_t st[64];
-        if (h[1] > sizeof st || (h[1] && !rx_recv_all(st, h[1]))) { conn_lost("熱の返事の途中"); return 0; }
+        if (h[1] > sizeof st || (h[1] && !rx_recv_all(st, h[1]))) { conn_lost("thermal reply body"); return 0; }
         g_stat.bytes_in += 8 + h[1];
         g_status_r = (VkResult) (int32_t) h[0];
         g_status_v = 0;
@@ -1549,7 +1549,7 @@ static int pend_read_one_locked(int wait) {
         d->out.n = 0;
         if (!got) return 0;
         vr_reserve(&d->out, h[1]);
-        if (h[1] && !rx_recv_all(d->out.p, h[1])) { conn_lost("窓の絵の返事の途中"); return 0; }
+        if (h[1] && !rx_recv_all(d->out.p, h[1])) { conn_lost("frame reply body"); return 0; }
         d->out.n = h[1];
         d->r = (VkResult) (int32_t) h[0];
         g_stat.bytes_in += 8 + h[1];
@@ -1558,7 +1558,7 @@ static int pend_read_one_locked(int wait) {
     g_prog_out = 0;
     if (!got) return 0;
     uint8_t tmp[64];
-    if (h[1] > sizeof tmp || (h[1] && !rx_recv_all(tmp, h[1]))) { conn_lost("進み具合の返事の途中"); return 0; }
+    if (h[1] > sizeof tmp || (h[1] && !rx_recv_all(tmp, h[1]))) { conn_lost("progress reply body"); return 0; }
     g_stat.bytes_in += 8 + h[1];
     if ((int32_t) h[0] < 0) gpu_lost_reply((int32_t) h[0]); // 受け手はもう GPU を使えない。番号は進まないので待たない
     if ((int32_t) h[0] == VK_SUCCESS && h[1] >= 8) {
@@ -1585,7 +1585,7 @@ static void rx_pump_locked(void) {
         } else {
             uint32_t h[2];
             int got = rx_head(h, 0, 0);
-            if (got == 1) { say("頼んでいない返事が来た（%d・%u バイト）", (int32_t) h[0], h[1]); conn_lost("頼んでいない返事"); }
+            if (got == 1) { say("unexpected reply received (%d, %u bytes)", (int32_t) h[0], h[1]); conn_lost("unexpected reply"); }
             break;
         }
     }
@@ -1720,7 +1720,7 @@ static VkResult rpc_call(uint32_t op, vr_buf *b, vr_buf *out) {
                 res = (VkResult) (int32_t) h[0];
                 g_stat.bytes_in += 8 + h[1];
             } else {
-                conn_lost("返事の途中");
+                conn_lost("reply body");
             }
             free(tmp.p);
         }
@@ -1872,7 +1872,7 @@ static unsigned mux_outer_uid(void) {
 static vr_sock broker_get(const char *name) {
     uint8_t key[16];
     if (!pgb_key_from_env(key)) {
-        say("受け渡し役 @%s を使うための合言葉（PGPU_BROKER_TOKEN）が無い。run-on-iphone-gpu.sh から起動する", name);
+        say("missing PGPU_BROKER_TOKEN for broker @%s; launch via run-on-iphone-gpu.sh", name);
         return INVALID_SOCKET;
     }
     vr_sock s = pgb_connect(name);
@@ -1884,7 +1884,7 @@ static vr_sock broker_get(const char *name) {
     closesocket(s);
     if (r != 'K') {
         // 'E' は「usbmuxd につながらない」。ほかは確かめられなかった（別の利用者・合言葉が違う・socket でない）
-        if (r != 'E') say("受け渡し役 @%s の口は使わない（%s）", name, why);
+        if (r != 'E') say("not using broker @%s (%s)", name, why);
         return INVALID_SOCKET;
     }
     sock_rcvtimeo(fd, 5000);
@@ -1909,12 +1909,12 @@ static vr_sock mux_open(char *where, size_t nw) {
     int dflt = !a[0];
     if (!a[0]) snprintf(a, sizeof a, "/var/run/usbmuxd");
     if (a[0] == '@') {
-        snprintf(where, nw, "usbmuxd の受け渡し役 %s", a);
+        snprintf(where, nw, "usbmuxd broker %s", a);
         return broker_get(a + 1);
     }
     const char *path = !strncmp(a, "UNIX:", 5) || !strncmp(a, "unix:", 5) ? a + 5 : a[0] == '/' ? a : NULL;
     if (path) {
-        snprintf(where, nw, "usbmuxd の口 %s", path);
+        snprintf(where, nw, "usbmuxd socket %s", path);
         vr_sock s = unix_connect(path);
         const char *bk = getenv("IPHONE_VK_MUX_BROKER");
         if (s == INVALID_SOCKET && dflt && !(bk && *bk == '0')) {
@@ -1924,8 +1924,8 @@ static vr_sock mux_open(char *where, size_t nw) {
             if (bn && *bn && strlen(bn) < sizeof name) snprintf(name, sizeof name, "%s", bn[0] == '@' ? bn + 1 : bn);
             else snprintf(name, sizeof name, "pocketgpu-usbmuxd-%u", mux_outer_uid());
             s = broker_get(name);
-            snprintf(where, nw, s == INVALID_SOCKET ? "usbmuxd の口 %s（受け渡し役 @%s も無い）" : "usbmuxd の受け渡し役 @%s", s == INVALID_SOCKET ? path : name, name);
-            if (s != INVALID_SOCKET) say("%s が見えないので、%s から usbmuxd の口をもらった", path, where);
+            snprintf(where, nw, s == INVALID_SOCKET ? "usbmuxd socket %s (broker @%s also unavailable)" : "usbmuxd broker @%s", s == INVALID_SOCKET ? path : name, name);
+            if (s != INVALID_SOCKET) say("%s not accessible; obtained usbmuxd socket from %s", path, where);
         }
         return s;
     }
@@ -1943,7 +1943,7 @@ static vr_sock mux_open(char *where, size_t nw) {
     } else {
         snprintf(port, sizeof port, "%s", a);
     }
-    snprintf(where, nw, "usbmuxd の口 %s:%s", host, port);
+    snprintf(where, nw, "usbmuxd socket %s:%s", host, port);
     return tcp_connect(host, port);
 }
 
@@ -2005,10 +2005,10 @@ static vr_sock usb_connect(int port) {
     char where[320], want[96];
     want_udid(want, sizeof want);
     vr_sock s = mux_open(where, sizeof where);
-    if (s == INVALID_SOCKET) { say("%s につながらない（usbmuxd が動いていない）", where); return s; }
+    if (s == INVALID_SOCKET) { say("cannot connect to %s (usbmuxd not running)", where); return s; }
     char *list = mux_call(s, "ListDevices", "");
     closesocket(s);
-    if (!list) { say("usbmuxd が機器の一覧を返さない"); return INVALID_SOCKET; }
+    if (!list) { say("usbmuxd did not return device list"); return INVALID_SOCKET; }
     // 機器ごとの Properties の中で、ConnectionType が USB のものの DeviceID を使う（Wi-Fi 越しの同期は使わない）。
     // UDID の指定があれば、SerialNumber が合う機器だけ。無ければ最初の 1 台
     long long dev = -1;
@@ -2027,16 +2027,16 @@ static vr_sock usb_connect(int port) {
         if (id < 0) continue;
         nusb++;
         size_t sl = strlen(seen);
-        if (sl < sizeof seen - 100) snprintf(seen + sl, sizeof seen - sl, "%s%s", sl ? "、" : "", serial[0] ? serial : "(UDID なし)");
+        if (sl < sizeof seen - 100) snprintf(seen + sl, sizeof seen - sl, "%s%s", sl ? ", " : "", serial[0] ? serial : "(no UDID)");
         if (dev < 0 && (!want[0] || udid_same(want, serial))) { dev = id; snprintf(chosen, sizeof chosen, "%s", serial); }
     }
     free(list);
     if (dev < 0) {
-        if (want[0]) say("UDID %s の USB の iPhone が見えない。USB でつながっている機器は %d 台：%s", want, nusb, nusb ? seen : "なし");
-        else say("USB でつながった iPhone が見えない");
+        if (want[0]) say("USB iPhone with UDID %s not found; %d USB device(s) connected: %s", want, nusb, nusb ? seen : "none");
+        else say("no USB-connected iPhone found");
         return INVALID_SOCKET;
     }
-    if (want[0]) say("UDID %s の iPhone を選んだ（usbmuxd の機器 %lld。USB でつながっている機器は %d 台）", chosen, dev, nusb);
+    if (want[0]) say("selected iPhone UDID %s (usbmuxd device %lld; %d USB device(s) connected)", chosen, dev, nusb);
     s = mux_open(where, sizeof where);
     if (s == INVALID_SOCKET) return s;
     char extra[160];
@@ -2045,7 +2045,7 @@ static vr_sock usb_connect(int port) {
     char *res = mux_call(s, "Connect", extra);
     long long num = res ? plist_int_after(res, "Number", NULL) : -1;
     free(res);
-    if (num != 0) { closesocket(s); say("iPhone の %d 番につながらない（usbmuxd の返事 %lld）", port, num); return INVALID_SOCKET; }
+    if (num != 0) { closesocket(s); say("cannot connect to iPhone port %d (usbmuxd reply %lld)", port, num); return INVALID_SOCKET; }
     return s;
 }
 
@@ -2096,7 +2096,7 @@ static DWORD WINAPI warm_thread(LPVOID p) {
             ws = usb_connect(g_warm.port);
             if (ws == INVALID_SOCKET) {
                 g_warm.fails++;
-                if (!said) say("温める流れ：iPhone の %d 番につながらない。間をのばして試し直す", g_warm.port);
+                if (!said) say("warmup: cannot connect to iPhone port %d; backing off and retrying", g_warm.port);
                 said = 1;
                 Sleep((DWORD) backoff);
                 backoff = backoff * 2 > 30000 ? 30000 : backoff * 2;
@@ -2104,7 +2104,7 @@ static DWORD WINAPI warm_thread(LPVOID p) {
             }
             vr_nodelay(ws);
             sock_rcvtimeo(ws, 15000); // 道が数秒止まっても切らない
-            say("温める流れ：iPhone の %d 番に別のつなぎを張った（%d ms ごとに %u バイトの往復）", g_warm.port, g_warm.ms, nb);
+            say("warmup: opened auxiliary connection to iPhone port %d (every %d ms, %u-byte ping)", g_warm.port, g_warm.ms, nb);
             backoff = 2000, said = 0;
         }
         uint8_t req[12];
@@ -2123,10 +2123,10 @@ static DWORD WINAPI warm_thread(LPVOID p) {
         double t1 = now_ms(), ms = t1 - t0;
         g_warm.n++;
         if (ms > g_warm.max_ms) g_warm.max_ms = ms;
-        if (ms > 200) say("温める流れ：往復が %.0f ms かかった（道が止まっていた）", ms);
+        if (ms > 200) say("warmup: round-trip took %.0f ms (link stalled)", ms);
         // 60 秒ごとに 1 行（IPHONE_VK_LOG=1 のとき）
         if (t1 - last_note >= 60000) {
-            say("温める流れ：直近 %.0f 秒で %ld 回の往復・つなぎ直し %ld 回・いちばん長い往復 %.1f ms", (t1 - last_note) / 1000, g_warm.n - n_note, g_warm.fails, g_warm.max_ms);
+            say("warmup: %.0f s window: %ld pings, %ld reconnects, max %.1f ms", (t1 - last_note) / 1000, g_warm.n - n_note, g_warm.fails, g_warm.max_ms);
             last_note = t1, n_note = g_warm.n, g_warm.max_ms = 0;
         }
         warm_sleep_us(tm, g_warm.ms * 1000);
@@ -2138,7 +2138,7 @@ static void warm_maybe_start(int is_link) {
     if (g_warm.started) return;
     const char *e = getenv("IPHONE_VK_WARM");
     if (!e || !*e || *e < '0' || *e > '9') return; // 既定は切（空・off・-1 も切）
-    if (is_link) { say("温める流れ：インターネット共有の口では温めない（usbmuxd を通らない）"); g_warm.started = 1; return; }
+    if (is_link) { say("warmup: skipped on hotspot link (does not use usbmuxd)"); g_warm.started = 1; return; }
     g_warm.ms = atoi(e);
     const char *b = getenv("IPHONE_VK_WARM_BYTES"), *pp = getenv("IPHONE_VK_WARM_PORT");
     g_warm.bytes = b && atoi(b) > 0 && atoi(b) <= (1 << 20) ? atoi(b) : 64;
@@ -2146,7 +2146,7 @@ static void warm_maybe_start(int is_link) {
     g_warm.started = 1;
     HANDLE t = CreateThread(NULL, 0, warm_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
-    say("温める流れ：入（%d ms ごと%s・%d バイト・%d 番）", g_warm.ms, g_warm.ms == 0 ? "＝休みなし" : "", g_warm.bytes, g_warm.port);
+    say("warmup: enabled (every %d ms%s, %d bytes, port %d)", g_warm.ms, g_warm.ms == 0 ? " (continuous)" : "", g_warm.bytes, g_warm.port);
 }
 
 // ---- インターネット共有の口（Backburner と同じく、USB を有線のネットワークとして使う道） ----
@@ -2168,9 +2168,9 @@ static vr_sock link_connect(const char *boot, char *host, size_t nhost, char *po
         b = tcp_connect(bh, bp);
     } else {
         b = usb_connect(50060);
-        snprintf(bh, sizeof bh, "USB の iPhone");
+        snprintf(bh, sizeof bh, "USB iPhone");
     }
-    if (b == INVALID_SOCKET) { say("%s:%s につながらないので、インターネット共有の口を聞けない", bh, bp); return INVALID_SOCKET; }
+    if (b == INVALID_SOCKET) { say("cannot connect to %s:%s to query hotspot endpoint", bh, bp); return INVALID_SOCKET; }
     uint32_t h[2] = { VR_GET_LINK, 0 };
     uint8_t body[28];
     uint32_t ok = 0, ip = 0, lport = 0;
@@ -2198,13 +2198,13 @@ static vr_sock link_connect(const char *boot, char *host, size_t nhost, char *po
         memcpy(pre + 4, token, 16);
         if (s != INVALID_SOCKET && !vr_send_all(s, pre, sizeof pre)) { closesocket(s); s = INVALID_SOCKET; }
         if (s != INVALID_SOCKET) {
-            snprintf(host, nhost, "インターネット共有の口 %s", lh);
+            snprintf(host, nhost, "hotspot endpoint %s", lh);
             snprintf(port, nport, "%s", lp);
             return s;
         }
-        say("インターネット共有の口 %s:%s につながらないので、いつもの口でつなぐ", lh, lp);
+        say("cannot connect to hotspot endpoint %s:%s; falling back to default endpoint", lh, lp);
     } else {
-        say("受け手がインターネット共有の口を教えない（共有が切れている・アプリの「インターネット共有でも接続を受け付ける」が切・古い受け手）ので、いつもの口でつなぐ");
+        say("receiver returned no hotspot endpoint (hotspot off, setting disabled, or older receiver); falling back to default endpoint");
     }
     if (b != INVALID_SOCKET) closesocket(b);
     if (boot && *boot) {
@@ -2212,7 +2212,7 @@ static vr_sock link_connect(const char *boot, char *host, size_t nhost, char *po
         snprintf(port, nport, "%s", bp);
         return tcp_connect(bh, bp);
     }
-    snprintf(host, nhost, "USB の iPhone");
+    snprintf(host, nhost, "USB iPhone");
     snprintf(port, nport, "50060");
     return usb_connect(50060);
 }
@@ -2245,7 +2245,7 @@ static int connect_locked(void) {
             else if (strchr(e + 4, ':')) p = atoi(strchr(e + 4, ':') + 1);
         }
         s = usb_connect(p);
-        snprintf(host, sizeof host, "USB の iPhone");
+        snprintf(host, sizeof host, "USB iPhone");
         snprintf(port, sizeof port, "%d", p);
     } else {
         if (e && *e) {
@@ -2261,7 +2261,7 @@ static int connect_locked(void) {
         }
         s = tcp_connect(host, port);
     }
-    if (s == INVALID_SOCKET) { say("%s:%s につながらない", host, port); return 0; }
+    if (s == INVALID_SOCKET) { say("cannot connect to %s:%s", host, port); return 0; }
     vr_nodelay(s);
     int big = 4 << 20;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *) &big, sizeof big);
@@ -2269,7 +2269,7 @@ static int connect_locked(void) {
     sock_rcvtimeo(s, 5000); // 最初のあいさつだけは 5 秒で諦める
     g_sock = s;
     g_rxs.off = g_rxs.n = 0;
-    say("%s:%s につないだ", host, port);
+    say("connected to %s:%s", host, port);
     warm_maybe_start(e && !strncmp(e, "link", 4) && (e[4] == 0 || e[4] == ':')); // muxwarm1015：IPHONE_VK_WARM のときだけ
     // つないだら、このドライバの DLL をプロセスが終わるまで外させない。最後の instance を壊すとローダーが DLL を外して読み直すが、
     // 外れるときにつながりを閉じないので古いつながりが残り、受け手（一度に 1 人の相手）が 2 本目のあいさつに答えず固まった（CTS で見つかった）
@@ -2318,8 +2318,8 @@ static int dxvk3(void) {
         v = e && *e ? *e == '1' : g_engine_dxvk2 || g_engine_zink || g_engine_vkd3d;
         // zink（Mesa 26）も nullDescriptor と maintenance5 が無いと装置を断る
         if (v && !(e && *e))
-            say(g_engine_zink ? "zink なので、DXVK 3 と同じ名乗りを入れる"
-                : g_engine_vkd3d ? "vkd3d-proton なので、DXVK 3 と DirectX 12 のための名乗りを入れる" : "新しい DXVK なので、DXVK 3 のための名乗りを入れる");
+            say(g_engine_zink ? "detected zink; enabling DXVK 3 feature profile"
+                : g_engine_vkd3d ? "detected vkd3d-proton; enabling DXVK 3 + DirectX 12 feature profile" : "detected modern DXVK; enabling DXVK 3 feature profile");
     }
     return v;
 }
@@ -2339,7 +2339,7 @@ static int dxvk1_claim(void) {
 #else
         v = e && *e ? *e == '1' : g_engine_dxvk1;
 #endif
-        if (v && g_engine_dxvk1) say("DXVK 1.x なので、geometry shader と cull distance を名乗る");
+        if (v && g_engine_dxvk1) say("detected DXVK 1.x; advertising geometry shader and cull distance");
     }
     return v;
 }
@@ -2567,12 +2567,12 @@ static int sparse_take(uint64_t size, const char *what, uint64_t app_size) {
         static volatile LONG k;
         LONG c = InterlockedIncrement(&k);
         if (c <= 8 || (c & (c - 1)) == 0)
-            fprintf(stderr, "[iphone-vk] sparse の %s（仮の大きさ %.1f MiB）を作らずに断った：ふつうのメモリで丸ごと持つと合計 %.1f MiB になり、"
-                            "上限 %.0f MiB を超える（IPHONE_VK_SPARSE_MAX_MB で変えられる・%ld 回目）\n",
+            fprintf(stderr, "[iphone-vk] refused sparse %s (virtual %.1f MiB): full backing would total %.1f MiB, "
+                            "exceeding %.0f MiB limit (set IPHONE_VK_SPARSE_MAX_MB; #%ld)\n",
                     what, app_size / 1048576.0, (double) (now) / 1048576.0, cap / 1048576.0, (long) c);
         return 0;
     }
-    say("sparse の %s（仮の大きさ %.1f MiB）を、ふつうのメモリ %.1f MiB で丸ごと持つ（合計 %.1f MiB／上限 %.0f MiB）", what, app_size / 1048576.0,
+    say("backing sparse %s (virtual %.1f MiB) with %.1f MiB normal memory (total %.1f / %.0f MiB)", what, app_size / 1048576.0,
         size / 1048576.0, (double) now / 1048576.0, cap / 1048576.0);
     return 1;
 }
@@ -2735,7 +2735,7 @@ static int hello(void) {
                 ReleaseSRWLockExclusive(&g_lock);
                 g_mbatch = on && !(bm && *bm == '0');
                 if (g_dbatch || g_mbatch)
-                    say("小さな知らせをまとめて送る（VR_CAP_BATCH）：書き込み %s・descriptor %s", g_mbatch ? "○" : "×", g_dbatch ? "○" : "×");
+                    say("batching small RPCs (VR_CAP_BATCH): writes %s, descriptors %s", g_mbatch ? "on" : "off", g_dbatch ? "on" : "off");
             }
             rd.at = ext_at;
             for (uint32_t i = 0; i < ne; i++) {
@@ -2757,7 +2757,7 @@ static int hello(void) {
                     }
                     if (!has_khr && g_hw.ne < 79) g_hw.ext[g_hw.ne++] = (VkExtensionProperties) { "VK_KHR_load_store_op_none", 1 };
                     if (!has_ext && g_hw.ne < 79) g_hw.ext[g_hw.ne++] = (VkExtensionProperties) { "VK_EXT_load_store_op_none", 1 };
-                    say("load_store_op_none：受け手%sので、NONE を LOAD・STORE に直して送る", g_srv_lso ? "は持つが試す" : "が持たない");
+                    say("load_store_op_none: receiver %s; rewriting NONE to LOAD/STORE", g_srv_lso ? "supports it (testing override)" : "does not support it");
                 }
             }
             if (g_hw.ne < 80) g_hw.ext[g_hw.ne++] = (VkExtensionProperties) { "VK_KHR_swapchain", 70 };
@@ -2777,11 +2777,11 @@ static int hello(void) {
             // vkd3d-proton が必須にする物で、ドライバの中で済ませる物（受け手には送らない）。
             // transform feedback は名乗りだけ（記録の命令は飛ばす。stream output を使う pipeline が作れるかは受け手の GPU しだい）
             if (xfb_named() && g_hw.ne < 80) g_hw.ext[g_hw.ne++] = (VkExtensionProperties) { "VK_EXT_transform_feedback", 1 };
-            if (xfb_named() && !has_ext("VK_EXT_transform_feedback")) say("拡張の一覧がいっぱい（%u 個）で、transform feedback を名乗れない", g_hw.ne);
+            if (xfb_named() && !has_ext("VK_EXT_transform_feedback")) say("extension list full (%u); cannot advertise transform feedback", g_hw.ne);
             // GL の頂点の順（flat の値を最後の頂点から取る）は名乗りだけ。ANGLE は無いと OpenGL ES 2.0 までしか作らず、Chrome の WebGL 2 が作れない。
             // pipeline の鎖の VkPipelineRasterizationProvokingVertexStateCreateInfoEXT は受け手に送らない（flat の値は最初の頂点の物になる）
             if (provoking_named() && g_hw.ne < 80) g_hw.ext[g_hw.ne++] = (VkExtensionProperties) { "VK_EXT_provoking_vertex", 1 };
-            if (provoking_named() && !has_ext("VK_EXT_provoking_vertex")) say("拡張の一覧がいっぱい（%u 個）で、provoking vertex を名乗れない（ANGLE の WebGL 2 が作れない）", g_hw.ne);
+            if (provoking_named() && !has_ext("VK_EXT_provoking_vertex")) say("extension list full (%u); cannot advertise provoking vertex (ANGLE WebGL 2 may fail)", g_hw.ne);
             if (!rd.bad) {
                 char real[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
                 memcpy(real, g_hw.props.deviceName, sizeof real);
@@ -2811,13 +2811,13 @@ static int hello(void) {
                 uint32_t top = vk13() ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
                 if (g_hw.props.apiVersion > top)
                     g_hw.props.apiVersion = VK_MAKE_API_VERSION(0, 1, VK_API_VERSION_MINOR(top), VK_API_VERSION_PATCH(g_hw.props.apiVersion));
-                if (g_hw.caps & ~VR_CAP_DELTA) say("受け手ができること（caps）0x%x", g_hw.caps);
-                if (g_can_code) say("動画のコマのような平面は、縮めて送る（VR_MEM_WRITE_CODED）");
-                if (rt_on()) say("レイトレーシングの土台（acceleration structure・ray query）を名乗る");
+                if (g_hw.caps & ~VR_CAP_DELTA) say("receiver caps 0x%x", g_hw.caps);
+                if (g_can_code) say("compressing video-like planes on write (VR_MEM_WRITE_CODED)");
+                if (rt_on()) say("advertising ray tracing support (acceleration structure, ray query)");
                 // GPU が BC を読めなければ、ドライバがほどく（IPHONE_VK_BC=1 で、読める GPU でもほどく・0 でほどかない）
                 const char *bce = getenv("IPHONE_VK_BC");
                 g_bc = bce && *bce ? *bce == '1' : !g_hw.feats.textureCompressionBC;
-                if (g_bc) say("BC の圧縮テクスチャはドライバがほどく");
+                if (g_bc) say("decoding BC compressed textures in driver");
                 mask_features(&g_hw.feats);
                 // PC から見ると iPhone のメモリは USB の先にあるので、「別のメモリを持つ GPU」と名乗る。
                 // 共有メモリの GPU（integrated）と名乗ると、llama.cpp などはデータを CPU から直接書ける所に置こうとして、
@@ -2832,7 +2832,7 @@ static int hello(void) {
                     g_hw.props.vendorID = 0x1AE0;
                     g_hw.props.deviceID = 0xC0DE;
                     g_hw.props.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
-                    say("SwiftShader と名乗る（IPHONE_VK_AS_SWIFTSHADER）");
+                    say("advertising device as SwiftShader (IPHONE_VK_AS_SWIFTSHADER)");
                 }
                 for (uint32_t i = 0; i < g_hw.mem.memoryTypeCount; i++)
                     if (g_hw.mem.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
@@ -2845,7 +2845,7 @@ static int hello(void) {
                     if (qmax && g_hw.q[i].queueCount > qmax) g_hw.q[i].queueCount = qmax;
                 }
                 g_hw.ok = 1;
-                say("受け手の GPU：%s", g_hw.props.deviceName);
+                say("Receiver GPU: %s", g_hw.props.deviceName);
                 // MoltenVK の設定を受け手に渡す（IPHONE_VK_MVK="SYNCHRONOUS_QUEUE_SUBMITS=0,FAST_MATH_ENABLED=1" のような形）。
                 // 受け手は許した名前だけを受け、MoltenVK の instance を作り直す。装置を作る前（ここ）でないと渡せない。
                 // 受け手が VR_CAP_MVK_CFG を名乗らなければ（古い受け手）送らない。受け手の答えが悪くても、そのまま続ける（設定が付かないだけ）
@@ -2853,9 +2853,9 @@ static int hello(void) {
                     const char *mv = getenv("IPHONE_VK_MVK");
                     if (mv && *mv) {
                         if (!(g_hw.caps & VR_CAP_MVK_CFG)) {
-                            say("IPHONE_VK_MVK は渡さない：この受け手は MoltenVK の設定を受けられない（古い受け手）");
+                            say("ignoring IPHONE_VK_MVK: receiver does not support MoltenVK config (older receiver)");
                         } else if (strlen(mv) > 512) {
-                            say("IPHONE_VK_MVK は渡さない：512 文字を超えている");
+                            say("ignoring IPHONE_VK_MVK: exceeds 512 characters");
                         } else {
                             vr_buf mb = { 0 }, mo = { 0 };
                             vr_u32(&mb, 0);
@@ -2868,13 +2868,13 @@ static int hello(void) {
                             const char *eff = (const char *) vr_rbytes(&mrd, &el);
                             const char *rjs = (const char *) vr_rbytes(&mrd, &rl);
                             if (mrd.bad) {
-                                say("MoltenVK の設定：受け手の答えを読めない (%d)", (int) mr);
+                                say("MoltenVK config: failed to read receiver reply (%d)", (int) mr);
                             } else {
-                                say("MoltenVK の設定 %s：受けた %u 個・断った %u 個 (結果 %d・state %u)%s%.*s%s%.*s", (mst & VR_MVK_APPLIED) ? "を渡した" : "は付かなかった", macc, mbad, (int) mr, mst,
-                                    el ? "・受けた設定 " : "", (int) el, eff ? eff : "", rl ? "・断った理由 " : "", (int) rl, rjs ? rjs : "");
-                                if (mst & VR_MVK_NO_EXT) say("MoltenVK の設定：この受け手の Vulkan は VK_EXT_layer_settings を持たない（MoltenVK でない・古い）");
-                                if (mst & VR_MVK_CREATE_FAIL) say("MoltenVK の設定：付けて作るのに失敗したので、受け手は付けずに作った");
-                                if (mst & VR_MVK_BUSY) say("MoltenVK の設定：受け手に装置がもうあった");
+                                say("MoltenVK config %s: accepted %u, rejected %u (res %d, state %u)%s%.*s%s%.*s", (mst & VR_MVK_APPLIED) ? "applied" : "not applied", macc, mbad, (int) mr, mst,
+                                    el ? ", applied: " : "", (int) el, eff ? eff : "", rl ? ", rejected: " : "", (int) rl, rjs ? rjs : "");
+                                if (mst & VR_MVK_NO_EXT) say("MoltenVK config: receiver Vulkan lacks VK_EXT_layer_settings (not MoltenVK or older)");
+                                if (mst & VR_MVK_CREATE_FAIL) say("MoltenVK config: instance creation with settings failed; receiver fell back to defaults");
+                                if (mst & VR_MVK_BUSY) say("MoltenVK config: receiver already has an active device");
                             }
                             free(mb.p);
                             free(mo.p);
@@ -2906,8 +2906,8 @@ static int hello(void) {
                         }
                         ReleaseSRWLockExclusive(&g_lock);
                         free(ob.p);
-                        if (fl & VR_OPT_REPLY_EXT) say("返事に終わった submit の番号を付けてもらう%s", g_push ? "・終わったら知らせてもらう" : "");
-                        if (fl & VR_OPT_BG_ERR) say("iPhone のアプリが後ろに回ったら、返事で知らせてもらう");
+                        if (fl & VR_OPT_REPLY_EXT) say("enabling reply-tail completed submit tracking%s", g_push ? " + completion push" : "");
+                        if (fl & VR_OPT_BG_ERR) say("enabling background-state error reporting in replies");
                     }
                 }
                 lat_form_say();
@@ -2917,7 +2917,7 @@ static int hello(void) {
                 sock_sndtimeo(g_sock, (unsigned) (giveup_sec() * 1000));
             }
         } else {
-            say("あいさつに返事がない (%d)", r);
+            say("no reply to handshake (%d)", r);
         }
         free(b.p);
         free(out.p);
@@ -2934,7 +2934,7 @@ static int hello(void) {
         g_rxs.off = g_rxs.n = 0;
         g_dead = 0;
         ReleaseSRWLockExclusive(&g_lock);
-        say("受け手につながっていないので、装置は 0 台と答える");
+        say("not connected to receiver; reporting 0 physical devices");
     }
     ReleaseSRWLockExclusive(&g_hw_lock);
     return g_hw.ok;
@@ -3433,29 +3433,29 @@ static int ww_init(void) {
         if (!why) {
             g_uffd = (int) syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
             if (g_uffd < 0 && errno == EINVAL) g_uffd = (int) syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK);
-            if (g_uffd < 0) why = errno == EPERM ? "userfaultfd が禁じられている" : "userfaultfd が無い";
+            if (g_uffd < 0) why = errno == EPERM ? "userfaultfd denied (EPERM)" : "userfaultfd unavailable";
         }
         if (!why) {
             struct uffdio_api api = { .api = UFFD_API, .features = UFFD_FEATURE_WP_ASYNC | UFFD_FEATURE_WP_UNPOPULATED };
-            if (ioctl(g_uffd, UFFDIO_API, &api) != 0 || !(api.features & UFFD_FEATURE_WP_ASYNC)) why = "非同期の書き込み禁止（核 6.7 から）が無い";
+            if (ioctl(g_uffd, UFFDIO_API, &api) != 0 || !(api.features & UFFD_FEATURE_WP_ASYNC)) why = "UFFD_FEATURE_WP_ASYNC (kernel 6.7+) unavailable";
         }
-        if (!why && (g_pagemap = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC)) < 0) why = "/proc/self/pagemap を開けない";
+        if (!why && (g_pagemap = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC)) < 0) why = "cannot open /proc/self/pagemap";
         if (!why) {
             // 4 ページの写しで試す：2 番目だけ書いて、見つかるのがそのページだけか
             uint8_t *t = mmap(NULL, 4 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             uint8_t d[4] = { 0 };
             uint64_t n = 0;
-            if (t == (uint8_t *) MAP_FAILED) why = "試しの写しを取れない";
+            if (t == (uint8_t *) MAP_FAILED) why = "test mmap failed";
             else {
-                if (!ww_register(t, 4 * PAGE)) why = "写しを監視に入れられない";
+                if (!ww_register(t, 4 * PAGE)) why = "cannot register test mapping with userfaultfd";
                 else {
                     t[PAGE + 5] = 1;
-                    if (!ww_scan(t, 0, 4, d, &n)) why = "PAGEMAP_SCAN（核 6.7 から）が無い";
-                    else if (n != 1 || !d[1]) why = "書いたページを正しく見つけられない";
+                    if (!ww_scan(t, 0, 4, d, &n)) why = "PAGEMAP_SCAN (kernel 6.7+) unavailable";
+                    else if (n != 1 || !d[1]) why = "dirty page detection self-test failed";
                     else {
                         n = 0;
                         ww_scan(t, 0, 4, NULL, &n); // 読んだあとは消えている
-                        if (n) why = "読んだ印が消えない";
+                        if (n) why = "dirty flag clear self-test failed";
                     }
                 }
                 munmap(t, 4 * PAGE);
@@ -3467,7 +3467,7 @@ static int ww_init(void) {
             if (g_pagemap >= 0) close(g_pagemap);
             g_uffd = g_pagemap = -1;
         }
-        say(ok ? "書き込み監視：userfaultfd の非同期の書き込み禁止と PAGEMAP_SCAN" : "書き込み監視が使えない（%s）。全ページを受け手の中身と比べる", why);
+        say(ok ? "write-watch: userfaultfd WP_ASYNC + PAGEMAP_SCAN" : "write-watch unavailable (%s); comparing all pages against shadow", why);
         g_ww = ok;
     }
     ReleaseSRWLockExclusive(&g_ww_lock);
@@ -3486,7 +3486,7 @@ static void collect_dirty(struct mem *m, size_t p0, size_t p1) {
     uint64_t n = 0;
     if (!ww_scan(m->shadow, p0, p1, m->dirty, &n)) {
         // 読めなかった：この範囲は全部書いたかもしれないとし、この写しの監視はやめる
-        say("書き込み監視を読めない（%d）。この写しは全ページを比べる", errno);
+        say("write-watch read failed (%d); comparing all pages for this mapping", errno);
         memset(m->dirty + p0, 1, p1 - p0);
         m->ww = 0;
     }
@@ -3627,7 +3627,7 @@ static void lzr_cut(struct lazy *lz, uint64_t a, uint64_t b) {
             // 真ん中を抜くと 2 つに分かれる（ほかに重なる範囲は無い）
             uint64_t end = lz->r[i].b;
             lz->r[i].b = a;
-            if (!lzr_room(lz)) { conn_lost("読み戻しを遅らせる所でメモリが足りない"); return; }
+            if (!lzr_room(lz)) { conn_lost("out of memory in deferred readback"); return; }
             memmove(&lz->r[i + 2], &lz->r[i + 1], (lz->nr - i - 1) * sizeof *lz->r);
             lz->r[i + 1] = (struct lzr) { b, end };
             lz->nr++;
@@ -3702,16 +3702,16 @@ static int lz_read(struct mem *m, const struct lzr *p, size_t n, uint8_t *dst) {
             uint32_t h[2];
             if (!recv_head(h, VR_MEM_READ)) { ok = 0; break; }
             if ((int32_t) h[0] < 0) {
-                if (!g_dead) say("受け手が失敗を返した (%d)。この先は全部失敗にする", (int32_t) h[0]);
+                if (!g_dead) say("receiver returned failure (%d); failing subsequent calls", (int32_t) h[0]);
                 g_dead = 1;
             }
             if ((int32_t) h[0] == VK_SUCCESS && h[1] == k) {
-                if (!rx_recv_all(o, k)) { ok = 0; conn_lost("読み出しの途中"); break; }
+                if (!rx_recv_all(o, k)) { ok = 0; conn_lost("readback"); break; }
             } else {
                 uint8_t tmp[4096];
                 for (uint32_t left = h[1]; left;) {
                     uint32_t c = left < sizeof tmp ? left : (uint32_t) sizeof tmp;
-                    if (!rx_recv_all(tmp, c)) { ok = 0; conn_lost("読み出しの途中"); break; }
+                    if (!rx_recv_all(tmp, c)) { ok = 0; conn_lost("readback"); break; }
                     left -= c;
                 }
             }
@@ -3744,13 +3744,13 @@ static void lz_fill(struct mem *m, size_t p0, size_t p1, int why) {
         total += p[i].b - p[i].a;
     }
     uint8_t *tmp = p ? malloc(total) : NULL;
-    if (!tmp) conn_lost("読み戻しを遅らせる所でメモリが足りない"); // 読めないまま開けるので、この先は全部失敗にする
+    if (!tmp) conn_lost("out of memory in deferred readback"); // 読めないまま開けるので、この先は全部失敗にする
     double t0 = now_ms();
     int ok = tmp && lz_read(m, p, n, tmp);
     g_lzs.fill_ms += now_ms() - t0;
     g_lzs.fill_n[why]++;
     g_lzs.fill_bytes[why] += total;
-    if (lz_dbg(1)) say("遅らせた所を読んだ：理由 %d メモリ %p ページ %zu〜%zu %llu バイト", why, (void *) m, p0, p1, (unsigned long long) total);
+    if (lz_dbg(1)) say("deferred readback materialized: reason %d mem %p pages %zu-%zu (%llu bytes)", why, (void *) m, p0, p1, (unsigned long long) total);
     size_t i = 0;
     uint64_t pos = 0; // p[i] の中身が tmp のどこから始まるか
     for (size_t pg = p0; pg < p1; pg++) {
@@ -3803,7 +3803,7 @@ static int lz_fault(uint8_t *addr, void *pc, int wr) {
                 for (e = pg + 1; e < m->npages && e - pg < win && lz->stale[e]; e++) {}
             }
             lz->ra_next = e;
-            if (lz_dbg(2)) where(wr ? "遅らせた所に書いた場所" : "遅らせた所を読んだ場所", pc);
+            if (lz_dbg(2)) where(wr ? "deferred write fault" : "deferred read fault", pc);
             lz_heat(lz, s, e);
             lz_fill(m, s, e, LZ_FAULT);
             hit = 1;
@@ -3964,7 +3964,7 @@ static void lz_mark(rng *r, size_t n) {
             DWORD old;
             if (pg > rs && !VirtualProtect(m->shadow + rs * PAGE, (pg - rs) * PAGE, PAGE_NOACCESS, &old)) {
                 // 閉じられなければ、その所は今すぐ読む
-                say("読み戻しを遅らせるページを閉じられない（%lu）", GetLastError());
+                say("failed to protect deferred-readback pages (%lu)", GetLastError());
                 lzr_cut(lz, (uint64_t) rs * PAGE, (uint64_t) pg * PAGE);
                 uint64_t ca = (uint64_t) rs * PAGE > a ? (uint64_t) rs * PAGE : a, cz = (uint64_t) pg * PAGE < b ? (uint64_t) pg * PAGE : b;
                 rng_add(&back, &nb, &cb, m, ca, cz - ca, r[i].serial);
@@ -4038,10 +4038,10 @@ static VkResult VKAPI_CALL invalidate_ranges(VkDevice dv, uint32_t n, const VkMa
 
 static void lz_print(void) {
     if (!g_lzs.mark_n && !g_lzs.fill_n[LZ_FAULT] && !g_lzs.fill_n[LZ_OTHER]) return;
-    fprintf(stderr, "  読み戻しを遅らせた：古い印 %llu 回 %.1f MB・読んだ時間 %.1f ms・触ったページを待ったときに読んだ %.2f MB・印を付けられずすぐ読んだ %llu\n",
+    fprintf(stderr, "  deferred readback: marked stale %llu (%.1f MB), read %.1f ms, faulted %.2f MB, immediate fallback %llu\n",
             (unsigned long long) g_lzs.mark_n, g_lzs.mark_bytes / 1048576.0, g_lzs.fill_ms, g_lzs.hot_bytes / 1048576.0, (unsigned long long) g_lzs.back_n);
-    fprintf(stderr, "    あとで読んだ：CPU が触った %llu 回 %.2f MB・送る前 %llu 回 %.2f MB・引き取る前 %llu 回 %.2f MB・"
-                    "buffer を消す・invalidate・map・BC %llu 回 %.2f MB・古い所のあるメモリの map %llu / %llu 回\n",
+    fprintf(stderr, "    materialized on: CPU touch %llu (%.2f MB), pre-send %llu (%.2f MB), pre-readback %llu (%.2f MB), "
+                    "destroy/invalidate/map/BC %llu (%.2f MB), stale-mem maps %llu / %llu\n",
             (unsigned long long) g_lzs.fill_n[LZ_FAULT], g_lzs.fill_bytes[LZ_FAULT] / 1048576.0, (unsigned long long) g_lzs.fill_n[LZ_SEND],
             g_lzs.fill_bytes[LZ_SEND] / 1048576.0, (unsigned long long) g_lzs.fill_n[LZ_BACK], g_lzs.fill_bytes[LZ_BACK] / 1048576.0,
             (unsigned long long) g_lzs.fill_n[LZ_OTHER], g_lzs.fill_bytes[LZ_OTHER] / 1048576.0, (unsigned long long) g_lzs.map_stale,
@@ -4504,13 +4504,13 @@ static void read_back_many(rng *r, size_t n) {
             if (!recv_head(h, VR_MEM_READ)) { ok = 0; break; }
             if (!got_head) { got_head = 1; t_head = now_ms(); } // 最初の返事の頭が届くまで＝往復の待ち
             if ((int32_t) h[0] < 0) {
-                if (!g_dead) say("受け手が失敗を返した (%d)。この先は全部失敗にする", (int32_t) h[0]);
+                if (!g_dead) say("receiver returned failure (%d); failing subsequent calls", (int32_t) h[0]);
                 g_dead = 1;
             }
             if ((int32_t) h[0] == VK_SUCCESS && r[i].m->delta && (g_hw.caps & VR_CAP_DELTA)) {
                 // 形（0 そのまま・1 違い）を読んでから中身
                 uint8_t *buf = malloc(h[1] ? h[1] : 1);
-                if (!buf || (h[1] && !rx_recv_all(buf, h[1]))) { free(buf); ok = 0; conn_lost("読み出しの途中"); break; }
+                if (!buf || (h[1] && !rx_recv_all(buf, h[1]))) { free(buf); ok = 0; conn_lost("readback"); break; }
                 g_stat.bytes_in += 8 + h[1];
                 uint32_t mode = 2;
                 if (h[1] >= 4) memcpy(&mode, buf, 4);
@@ -4536,20 +4536,20 @@ static void read_back_many(rng *r, size_t n) {
                 } else {
                     g_dead = 1;
                 }
-                if (g_dead) say("違いの読み出しが壊れていた。この先は全部失敗にする");
+                if (g_dead) say("corrupted diff readback; failing subsequent calls");
                 else if (r[i].m->sent) memcpy(r[i].m->sent + at, r[i].m->shadow + at, (size_t) k);
                 free(buf);
                 continue;
             }
             if ((int32_t) h[0] == VK_SUCCESS && h[1] == k) {
-                if (!rx_recv_all(r[i].m->shadow + at, k)) { ok = 0; conn_lost("読み出しの途中"); break; }
+                if (!rx_recv_all(r[i].m->shadow + at, k)) { ok = 0; conn_lost("readback"); break; }
                 if (r[i].m->sent) memcpy(r[i].m->sent + at, r[i].m->shadow + at, (size_t) k);
             } else {
                 // 読めなかった：中身は捨てる
                 uint8_t tmp[4096];
                 for (uint32_t left = h[1]; left;) {
                     uint32_t c = left < sizeof tmp ? left : (uint32_t) sizeof tmp;
-                    if (!rx_recv_all(tmp, c)) { ok = 0; conn_lost("読み出しの途中"); break; }
+                    if (!rx_recv_all(tmp, c)) { ok = 0; conn_lost("readback"); break; }
                     left -= c;
                 }
             }
@@ -4610,7 +4610,7 @@ static int pb_wait(struct dev *d, struct queue *q, uint64_t upto, double ms) {
         pb_release(fr, nfr);
         if (!blocked) return 1;
         if (now_ms() - t0 >= ms) return 0;
-        if (!said && now_ms() - t0 > 1000) { say("CPU からの合図を待っている submit がある（ほかのスレッドの vkSignalSemaphore を待つ）"); said = 1; }
+        if (!said && now_ms() - t0 > 1000) { say("submit waiting on CPU semaphore signal (waiting for vkSignalSemaphore on another thread)"); said = 1; }
         Sleep(1);
     }
 }
@@ -4626,7 +4626,7 @@ static int real_fence(void) {
         const char *e = getenv("IPHONE_VK_REAL_FENCE");
         on = e && *e ? *e == '1' : g_engine_dxvk_any;
         on = on && (g_hw.caps & VR_CAP_PROGRESS);
-        if (on) say("fence は受け手の本当の進み具合で答える");
+        if (on) say("fences report real receiver completion progress");
     }
     return on;
 }
@@ -4660,7 +4660,7 @@ static DWORD WINAPI exit_on_lost_thread(LPVOID a) {
     (void) a;
     double sec = exit_on_lost_sec();
     Sleep((DWORD) (sec * 1000));
-    fprintf(stderr, "[iphone-vk] つながりが切れてから %.0f 秒たったので、アプリを終わらせる（IPHONE_VK_EXIT_ON_LOST）\n", sec);
+    fprintf(stderr, "[iphone-vk] %.0f s since disconnect; exiting app (IPHONE_VK_EXIT_ON_LOST)\n", sec);
     fprintf(stderr, "[iphone-vk] Ending the app %.0f s after the connection was lost (IPHONE_VK_EXIT_ON_LOST)\n", sec);
     fflush(stderr);
     fflush(stdout);
@@ -4677,10 +4677,10 @@ static volatile LONG g_lost_once;
 static void lost_seen(void) {
     if (!g_dead || InterlockedExchange(&g_lost_once, 1)) return;
     if (lost_quiet())
-        fprintf(stderr, "[iphone-vk] この先はアプリに失敗を返さずに仕事を捨てる（DXVK が自分の中で固まらないように）。窓の絵はここで止まる。アプリを閉じてください\n");
+        fprintf(stderr, "[iphone-vk] dropping work silently instead of returning errors (prevents DXVK deadlock); window output frozen, please close the app\n");
     double sec = exit_on_lost_sec();
     if (sec > 0) {
-        fprintf(stderr, "[iphone-vk] %.0f 秒たったらアプリを終わらせる（IPHONE_VK_EXIT_ON_LOST）\n", sec);
+        fprintf(stderr, "[iphone-vk] will exit app in %.0f s (IPHONE_VK_EXIT_ON_LOST)\n", sec);
         HANDLE t = CreateThread(NULL, 0, exit_on_lost_thread, NULL, 0, NULL);
         if (t) CloseHandle(t);
     }
@@ -4827,7 +4827,7 @@ static int progress_wait(uint64_t msg, double ms) {
 }
 
 static void complete(struct dev *d, struct queue *q, uint64_t upto) {
-    if (d->npb && !pb_wait(d, q, upto, 10000)) say("合図が 10 秒来ないので、待たずに進める");
+    if (d->npb && !pb_wait(d, q, upto, 10000)) say("semaphore signal timed out after 10 s; proceeding without wait");
     AcquireSRWLockExclusive(&d->lock);
     rng *take = NULL;
     size_t nt = 0, ct = 0, k = 0;
@@ -4860,11 +4860,11 @@ static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *ci, const
     // ローダーがこの DLL を外して、残った crash_handler や入口の番地が宙に浮かないようにする
     keep_self_loaded();
     const VkApplicationInfo *ai = ci ? ci->pApplicationInfo : NULL;
-    if (ai) say("アプリの名前：%s・エンジン：%s", ai->pApplicationName ? ai->pApplicationName : "(なし)", ai->pEngineName ? ai->pEngineName : "(なし)");
+    if (ai) say("app: %s, engine: %s", ai->pApplicationName ? ai->pApplicationName : "(none)", ai->pEngineName ? ai->pEngineName : "(none)");
     if (ai && ai->pEngineName && !strcmp(ai->pEngineName, "ANGLE")) g_app_angle = 1;
     if (ai && ai->pEngineName) {
         uint32_t major = (ai->engineVersion >> 22) & 0x7F; // VK_MAKE_VERSION の形
-        say("アプリのエンジン：%s %u.%u.%u", ai->pEngineName, major, (ai->engineVersion >> 12) & 0x3FF, ai->engineVersion & 0xFFF);
+        say("app engine: %s %u.%u.%u", ai->pEngineName, major, (ai->engineVersion >> 12) & 0x3FF, ai->engineVersion & 0xFFF);
         if (!strcmp(ai->pEngineName, "DXVK") && major >= 2) g_engine_dxvk2 = 1;
         if (!strcmp(ai->pEngineName, "DXVK")) g_engine_dxvk_any = 1;
         if (!strcmp(ai->pEngineName, "DXVK") && major == 1) g_engine_dxvk1 = 1;
@@ -4876,17 +4876,17 @@ static VkResult VKAPI_CALL create_instance(const VkInstanceCreateInfo *ci, const
         const char *fl = getenv("IPHONE_VK_FL12");
         if (g_engine_vkd3d && !(fl && *fl == '0') && !GetEnvironmentVariableA("VKD3D_FEATURE_LEVEL", NULL, 0)) {
             SetEnvironmentVariableA("VKD3D_FEATURE_LEVEL", "12_0");
-            say("DirectX 12 の feature level 12_0 を名乗らせる（VKD3D_FEATURE_LEVEL=12_0）");
+            say("enabling DirectX 12 feature level 12_0 (VKD3D_FEATURE_LEVEL=12_0)");
         }
     }
     // instance は受け手につながなくても作れる（つなぐのは vkEnumeratePhysicalDevices のとき）。iPhone が見えなくても失敗にせず、装置は 0 台と答える。
     // ローダーはそれを -3（VK_ERROR_INITIALIZATION_FAILED）にしてアプリへ返す
     struct inst *i = out ? calloc(1, sizeof *i) : NULL;
-    if (!i) { say("インスタンスを作れない（メモリが足りない）"); return VK_ERROR_OUT_OF_HOST_MEMORY; }
+    if (!i) { say("cannot create VkInstance (out of memory)"); return VK_ERROR_OUT_OF_HOST_MEMORY; }
     set_loader_magic_value(i);
     set_loader_magic_value(&i->pd);
     *out = (VkInstance) i;
-    say("インスタンスを作った（受け手につなぐのは装置を数えるとき）");
+    say("created VkInstance (will connect to receiver on physical device enumeration)");
     return VK_SUCCESS;
 }
 
@@ -4952,7 +4952,7 @@ static void VKAPI_CALL get_props(VkPhysicalDevice pd, VkPhysicalDeviceProperties
 }
 
 static void VKAPI_CALL get_features(VkPhysicalDevice pd, VkPhysicalDeviceFeatures *f) {
-    say("機能の一覧");
+    say("get physical device features");
     (void) pd;
     *f = g_hw.feats;
     // sparse の名乗り（S1）。aliased は名乗るが守らない（同じメモリを 2 か所に結んでも中身は共有されない）。
@@ -5100,7 +5100,7 @@ static void mask_ext_features(VkBaseOutStructure *s) {
             f->descriptorBindingVariableDescriptorCount = (g_hw.caps & VR_CAP_DESC_FLAGS) ? k.descriptorBindingVariableDescriptorCount : VK_FALSE;
             if (!(g_hw.caps & VR_CAP_DESC_FLAGS)) {
                 static LONG once;
-                if (!InterlockedExchange(&once, 1)) say("受け手が descriptor の数を読めない（古い受け手）ので、DirectX 12 は動かせない。受け手の組み直しが要る");
+                if (!InterlockedExchange(&once, 1)) say("receiver cannot read descriptor counts (older receiver); DirectX 12 requires rebuilding the receiver");
             }
             f->shaderOutputViewportIndex = k.shaderOutputViewportIndex;
             f->shaderOutputLayer = k.shaderOutputLayer;
@@ -5324,7 +5324,7 @@ static VkQueueFamilyProperties qf_fix(VkQueueFamilyProperties q) {
 }
 
 static void VKAPI_CALL get_queue_families(VkPhysicalDevice pd, uint32_t *n, VkQueueFamilyProperties *q) {
-    say("キューの一覧");
+    say("get queue family properties");
     (void) pd;
     if (!q) { *n = g_hw.nq; return; }
     uint32_t k = *n < g_hw.nq ? *n : g_hw.nq;
@@ -5461,7 +5461,7 @@ static VkResult VKAPI_CALL get_tool_props(VkPhysicalDevice pd, uint32_t *n, VkPh
 }
 
 static VkResult VKAPI_CALL enum_device_ext(VkPhysicalDevice pd, const char *layer, uint32_t *n, VkExtensionProperties *p) {
-    say("装置の拡張の一覧");
+    say("enumerate device extensions");
     (void) pd;
     if (layer) { *n = 0; return VK_SUCCESS; }
     if (!p) { *n = g_hw.ne; return VK_SUCCESS; }
@@ -5572,13 +5572,13 @@ static void VKAPI_CALL get_ext_sem(VkPhysicalDevice pd, const VkPhysicalDeviceEx
 
 // ---- 装置 ----
 static VkResult VKAPI_CALL create_device(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, const VkAllocationCallbacks *a, VkDevice *out) {
-    say("装置を作る（create device）");
+    say("create device");
     (void) pd; (void) a;
     if (!ci || !out) return VK_ERROR_INITIALIZATION_FAILED;
     // 受け手につながっていなければ、装置は作らない（g_hw.real などが空のまま受け手へ命令を送らない）。
     // きれいに失敗を返して、アプリ（DXVK）に止まってもらう
     if (!g_hw.ok || g_sock == VR_BAD_SOCK || g_dead) {
-        say("受け手につながっていないので、装置を作らない");
+        say("not connected to receiver; cannot create device");
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     struct dev *d = calloc(1, sizeof *d);
@@ -5645,8 +5645,8 @@ static VkResult VKAPI_CALL create_device(VkPhysicalDevice pd, const VkDeviceCrea
     }
     VkResult r = rpc_call(VR_CREATE_DEVICE, &b, NULL);
     free(b.p);
-    if (r != VK_SUCCESS) { say("装置を作れない (%d)", r); free(d); return r; }
-    say("装置を作った（番地 %p）", (void *) d); // 前に消した装置と同じ番地かを記録で見られるように
+    if (r != VK_SUCCESS) { say("failed to create device (%d)", r); free(d); return r; }
+    say("created device (%p)", (void *) d); // 前に消した装置と同じ番地かを記録で見られるように
     InterlockedIncrement(&g_ndev);
     *out = (VkDevice) d;
     return VK_SUCCESS;
@@ -5685,7 +5685,7 @@ static void pin_caller(void *ret) {
         InterlockedExchange(&g_npinned, n + 1); // 範囲を書いてから数を増やす（読む側は錠を取らない）
         char nm[MAX_PATH] = "?";
         GetModuleFileNameA(m, nm, sizeof nm);
-        say("この DLL はプロセスが終わるまで外させない：%s", nm);
+        say("pinned DLL until process exit: %s", nm);
     }
     ReleaseSRWLockExclusive(&lk);
 }
@@ -5701,7 +5701,7 @@ static void VKAPI_CALL destroy_device(VkDevice dv, const VkAllocationCallbacks *
     if (!dv) return;
     push_forget_dev(dv);
     gs_forget_dev(dv);
-    say("装置を消した（番地 %p）", (void *) dv);
+    say("destroyed device (%p)", (void *) dv);
     struct dev *d = (struct dev *) dv;
     vr_buf b = { 0 };
     vr_u64(&b, ID(d));
@@ -5821,8 +5821,8 @@ static VkResult VKAPI_CALL alloc_memory(VkDevice dv, const VkMemoryAllocateInfo 
         free(m);
         return r;
     }
-    say("メモリ %.1f MiB（種類 %u%s%s）", m->size / 1048576.0, m->type, m->host ? "・CPU から見える" : "",
-        (m->aflags & VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT) ? "・アドレスで使う" : "");
+    say("alloc memory %.1f MiB (type %u%s%s)", m->size / 1048576.0, m->type, m->host ? ", host-visible" : "",
+        (m->aflags & VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT) ? ", device-address" : "");
     if (m->host && (m->aflags & VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT)) InterlockedIncrement(&g_bda_host);
     if (m->host) {
         AcquireSRWLockExclusive(&d->lock);
@@ -6114,7 +6114,7 @@ static VkResult sparse_hide_image(VkDevice dv, struct img *im, int probe) {
     im->req.size = sparse_img_layout(&im->sp, &sr, &vsize) ? vsize : up64k(real.size);
     im->req.alignment = SPARSE_BLOCK;
     if (probe) return VK_SUCCESS;
-    if (!sparse_take(real.size, im->sp.residency ? "image" : "image（residency なし）", im->req.size)) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (!sparse_take(real.size, im->sp.residency ? "image" : "image (no residency)", im->req.size)) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = real.size, .memoryTypeIndex = sparse_mem_type(real.memoryTypeBits) };
     VkDeviceMemory m = VK_NULL_HANDLE;
     VkResult r = alloc_memory(dv, &ai, NULL, &m);
@@ -6335,7 +6335,7 @@ static VkResult VKAPI_CALL create_bview(VkDevice dv, const VkBufferViewCreateInf
     if (vkd3d() && al > 1 && ci->offset % al) {
         static volatile LONG n;
         LONG k = InterlockedIncrement(&n);
-        if (k <= 3 || (k & (k - 1)) == 0) say("受け手の揃え（%llu バイト）に合わない texel buffer の見え方 %ld 個目（offset %llu・形式 %d）", (unsigned long long) al, k,
+        if (k <= 3 || (k & (k - 1)) == 0) say("texel buffer view misaligned for receiver (%llu-byte align), #%ld (offset %llu, format %d)", (unsigned long long) al, k,
                                                 (unsigned long long) ci->offset, ci->format);
     }
     vr_buf b = { 0 };
@@ -6463,7 +6463,7 @@ static int g_warned_rp2;
 static VkResult VKAPI_CALL create_rpass2(VkDevice dv, const VkRenderPassCreateInfo2 *ci, const VkAllocationCallbacks *a, VkRenderPass *out) {
     (void) a;
     if (!(g_hw.caps & VR_CAP_RENDER_PASS2)) {
-        if (!g_warned_rp2++) say("受け手が render pass 2 を知らない（古い受け手）");
+        if (!g_warned_rp2++) say("receiver does not support render pass 2 (older receiver)");
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     uint64_t id = new_id();
@@ -6782,7 +6782,7 @@ static VkResult VKAPI_CALL create_graphics_pipelines_raw(VkDevice dv, VkPipeline
         VkResult r = rpc_call(VR_CREATE_GRAPHICS_PIPELINE, &b, NULL);
         free(b.p);
         for (uint32_t k = 0; k < 8; k++) if (tmps[k]) destroy_shader(dv, tmps[k], NULL); // 一時のシェーダーは作り終えたら消す
-        if (r != VK_SUCCESS) { say("graphics pipeline を作れない (%d)", r); out[i] = VK_NULL_HANDLE; worst = r; continue; }
+        if (r != VK_SUCCESS) { say("failed to create graphics pipeline (%d)", r); out[i] = VK_NULL_HANDLE; worst = r; continue; }
         out[i] = (VkPipeline) id;
     }
     return worst;
@@ -6836,7 +6836,7 @@ static int vf_on(void) {
             snprintf(list + l, sizeof list - l, " %u", f);
             on = 1;
         }
-    if (on) say("受け手が頂点に使えない形式（%s）は、R32_UINT で読ませて頂点シェーダーでほどく", list + 1);
+    if (on) say("emulating unsupported vertex formats (%s) via R32_UINT + vertex shader unpack", list + 1);
     v = on;
     return v;
 }
@@ -6964,7 +6964,7 @@ static int vf_build(const uint32_t *vs, size_t words, const char *entry, const u
     c->info = info;
     *out = NULL;
     *out_words = 0;
-    if (!split(&c->g, vs, words)) { snprintf(info->why, sizeof info->why, "VS の SPIR-V が読めない"); return 0; }
+    if (!split(&c->g, vs, words)) { snprintf(info->why, sizeof info->why, "cannot parse VS SPIR-V"); return 0; }
     c->ver = c->g.ver;
     c->next = c->g.bound;
     c->cap = c->next + 65536;
@@ -6973,7 +6973,7 @@ static int vf_build(const uint32_t *vs, size_t words, const char *entry, const u
     c->plainmap = calloc(c->cap, 4);
     c->sel = calloc(c->cap, 4);
     c->root = calloc(c->cap, 4);
-    if (!c->def || !c->conv || !c->plainmap || !c->sel || !c->root) { fail(c, "メモリが足りない"); goto done; }
+    if (!c->def || !c->conv || !c->plainmap || !c->sel || !c->root) { fail(c, "out of memory"); goto done; }
     for (int s = 0; s < S_N; s++)
         for (size_t i = 0; i < c->g.s[s].n; i++) {
             set_def(c, c->g.s[s].v[i]);
@@ -6988,7 +6988,7 @@ static int vf_build(const uint32_t *vs, size_t words, const char *entry, const u
         }
         if (e[1] == 0 && strlen(entry) < (k - 3) * 4 && !strcmp((const char *) (e + 3), entry)) { ep = e; if_at = k; }
     }
-    if (!ep) { fail(c, "頂点の入口 %s が無い", entry); goto done; }
+    if (!ep) { fail(c, "vertex entry point %s not found", entry); goto done; }
     // 書き換える入力の変数（スカラーかベクトルで、32 ビットの数）
     collect_io(c, &c->g, SC_Input, in, &nin, MAX_IO);
     for (int i = 0; i < nin && !c->bad; i++) {
@@ -6998,7 +6998,7 @@ static int vf_build(const uint32_t *vs, size_t words, const char *entry, const u
         for (uint32_t L = v->loc; L < v->loc + nl && L < nloc; L++) if (locfmt[L]) hit = 1;
         if (!hit) continue;
         if (nl != 1 || !sd || (OPC(sd) != OP_TypeInt && OPC(sd) != OP_TypeFloat) || sd[2] != 32 || v->comp + n > 4) {
-            fail(c, "Location %u の入力の型が読めない", v->loc);
+            fail(c, "cannot read input type for Location %u", v->loc);
             break;
         }
         fmti f;
@@ -7065,7 +7065,7 @@ static int vf_build(const uint32_t *vs, size_t words, const char *entry, const u
             }
             wb_ins(&c->fn, ins);
         }
-        if (!pro_done) fail(c, "入口の関数が見つからない");
+        if (!pro_done) fail(c, "entry function not found");
     }
     if (c->bad) goto done;
     // 組み立て
@@ -7091,7 +7091,7 @@ static int vf_build(const uint32_t *vs, size_t words, const char *entry, const u
         // 飾り：Private にした変数の物（Location など）は落とす
         for (size_t i = 0; i < c->g.s[S_ANN].n && !c->bad; i++) {
             uint32_t *a = c->g.s[S_ANN].v[i], op = OPC(a);
-            if (op == OP_DecorationGroup || op == OP_GroupDecorate || op == OP_GroupMemberDecorate) { fail(c, "decoration group がある"); break; }
+            if (op == OP_DecorationGroup || op == OP_GroupDecorate || op == OP_GroupMemberDecorate) { fail(c, "unsupported decoration group"); break; }
             if ((op == OP_Decorate || op == OP_DecorateId || op == OP_DecorateString) && a[1] < c->cap && c->conv[a[1]]) continue;
             wb_ins(&o, a);
         }
@@ -7151,10 +7151,10 @@ static const VkGraphicsPipelineCreateInfo *vf_pipeline(VkDevice dv, const VkGrap
     size_t words = 0, ow = 0;
     uint32_t *code = vf_code(&c->pStages[vs], &words), *o = NULL;
     gs_emu_info info;
-    if (!code) { say("頂点の形式を真似る：VS の SPIR-V が見つからない"); return c; }
+    if (!code) { say("vertex format emulation: VS SPIR-V not found"); return c; }
     int ok = vf_build(code, words, c->pStages[vs].pName, locfmt, 64, &o, &ow, &info);
     free(code);
-    if (!ok) { say("頂点の形式を真似られない：%s", info.why); return c; }
+    if (!ok) { say("vertex format emulation failed: %s", info.why); return c; }
     if (o) {
         VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = ow * 4, .pCode = o };
         VkResult r = create_shader(dv, &smi, NULL, &t->mod);
@@ -7171,8 +7171,8 @@ static const VkGraphicsPipelineCreateInfo *vf_pipeline(VkDevice dv, const VkGrap
         if (t->at[i].location < 64 && locfmt[t->at[i].location]) t->at[i].format = VK_FORMAT_R32_UINT;
     t->vi.pVertexAttributeDescriptions = t->at;
     t->ci.pVertexInputState = &t->vi;
-    say("頂点の形式を真似た：属性 %u 個（Location %u の形式 %u など）を R32_UINT で読ませる%s", nv, loc0, locfmt[loc0],
-        t->mod ? "・VS でほどく" : "・VS は読まない");
+    say("emulated vertex format: %u attr(s) (e.g. Location %u fmt %u) via R32_UINT%s", nv, loc0, locfmt[loc0],
+        t->mod ? " (unpacked in VS)" : " (unused in VS)");
     return &t->ci;
 }
 
@@ -7295,14 +7295,14 @@ static void win_draw(HWND hw, const uint8_t *px, uint32_t w, uint32_t h) {
 #endif
 
 static VkResult VKAPI_CALL surface_support(VkPhysicalDevice pd, uint32_t qf, VkSurfaceKHR s, VkBool32 *ok) {
-    say("窓に出せるか（surface support）");
+    say("get surface support");
     (void) pd;
     *ok = qf < g_hw.nq && (g_hw.q[qf].queueFlags & VK_QUEUE_GRAPHICS_BIT) && surface_hwnd(s) ? VK_TRUE : VK_FALSE;
     return VK_SUCCESS;
 }
 
 static VkResult VKAPI_CALL surface_caps(VkPhysicalDevice pd, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR *c) {
-    say("窓の性質（surface caps）");
+    say("get surface capabilities");
     (void) pd;
     memset(c, 0, sizeof *c);
     uint32_t cw = 1, ch = 1;
@@ -7324,7 +7324,7 @@ static VkResult VKAPI_CALL surface_caps(VkPhysicalDevice pd, VkSurfaceKHR s, VkS
 }
 
 static VkResult VKAPI_CALL surface_formats(VkPhysicalDevice pd, VkSurfaceKHR s, uint32_t *n, VkSurfaceFormatKHR *f) {
-    say("窓の形式（surface formats）");
+    say("get surface formats");
     (void) pd; (void) s;
     // 窓（Windows の GDI・X11 の 24 ビットの窓）にそのまま描き写せる並び（B G R A）
     static const VkSurfaceFormatKHR fm[] = { { VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR }, { VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR } };
@@ -7337,7 +7337,7 @@ static VkResult VKAPI_CALL surface_formats(VkPhysicalDevice pd, VkSurfaceKHR s, 
 }
 
 static VkResult VKAPI_CALL surface_modes(VkPhysicalDevice pd, VkSurfaceKHR s, uint32_t *n, VkPresentModeKHR *m) {
-    say("窓の出し方（present modes）");
+    say("get surface present modes");
     (void) pd; (void) s;
     static const VkPresentModeKHR md[] = { VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR };
     const uint32_t all = 3;
@@ -7445,7 +7445,7 @@ static int vdec_hw(struct vdec *d) {
     if (e && *e == '0') return 0;
     // 確かめてから読む（読むだけでも、中の dxgi.dll がアプリの物につながる）
     if (!vdec_hw_safe()) {
-        say("アプリが自分の d3d11.dll か dxgi.dll（DXVK など）を持っているので、H.264 は GPU でなくソフトでほどく");
+        say("app bundles its own d3d11.dll or dxgi.dll (e.g. DXVK); decoding H.264 in software instead of GPU");
         return 0;
     }
     BOOL pending = FALSE;
@@ -7672,7 +7672,7 @@ static int vdec_available(void) {
         HANDLE t = CreateThread(NULL, 0, vdec_probe_thread, &ok, 0, NULL);
         if (t && WaitForSingleObject(t, 10000) != WAIT_OBJECT_0) ok = 0;
         if (t) CloseHandle(t);
-        if (!ok) say("この PC では H.264 をほどけないので、窓の絵は JPEG で受け取る");
+        if (!ok) say("H.264 decoding unavailable on this PC; falling back to JPEG frames");
         InterlockedExchange(&v, ok);
     }
     return v > 0;
@@ -7837,7 +7837,7 @@ static void sc_tick(struct swapchain *sc) {
     double t = now_ms();
     if (!sc->fps_t) { sc->fps_t = t; sc->fps_f = sc->frames; return; }
     if (t - sc->fps_t >= 5000) {
-        say("直近 %.1f 秒：%.1f コマ/秒", (t - sc->fps_t) / 1000, (sc->frames - sc->fps_f) * 1000.0 / (t - sc->fps_t));
+        say("last %.1f s: %.1f FPS", (t - sc->fps_t) / 1000, (sc->frames - sc->fps_f) * 1000.0 / (t - sc->fps_t));
         sc->fps_t = t;
         sc->fps_f = sc->frames;
     }
@@ -7911,22 +7911,22 @@ static void VKAPI_CALL destroy_swapchain(VkDevice dv, VkSwapchainKHR h, const Vk
         if (sc->rb[i]) destroy_buffer(dv, sc->rb[i], NULL);
         if (sc->rbmem[i]) free_memory(dv, sc->rbmem[i], NULL);
     }
-    if (sc->frames) say("swapchain：%llu コマ・%.1f コマ/秒%s", (unsigned long long) sc->frames, sc->frames * 1000.0 / (now_ms() - sc->t0),
-                        sc->use_video ? "・H.264" : sc->use_jpeg ? "・JPEG" : "");
-    if (sc->frames && sc->use_jpeg && !sc->use_video) say("JPEG：1 コマ平均 %.1f KB", sc->jpeg_bytes / 1024.0 / (double) sc->frames);
+    if (sc->frames) say("swapchain: %llu frames, %.1f FPS%s", (unsigned long long) sc->frames, sc->frames * 1000.0 / (now_ms() - sc->t0),
+                        sc->use_video ? " (H.264)" : sc->use_jpeg ? " (JPEG)" : "");
+    if (sc->frames && sc->use_jpeg && !sc->use_video) say("JPEG: avg %.1f KB/frame", sc->jpeg_bytes / 1024.0 / (double) sc->frames);
     if (sc->v_got)
-        say("H.264：1 コマ平均 %.1f KB・受け取った %llu コマ・ほどいた %llu コマ・キーフレーム %llu 枚", sc->v_bytes / 1024.0 / (double) sc->v_got,
+        say("H.264: avg %.1f KB/frame, received %llu, decoded %llu, keyframes %llu", sc->v_bytes / 1024.0 / (double) sc->v_got,
             (unsigned long long) sc->v_got, (unsigned long long) sc->v_decoded, (unsigned long long) sc->v_keys);
     if (sc->v_decoded && sc->frames)
-        say("H.264 の表示の糸（%s）：ほどく %.2f ms（1 コマ）・BGRA に直す %.2f ms・窓に描く %.2f ms（1 回）", sc->v_hwdec ? "GPU" : "ソフト",
+        say("H.264 display thread (%s): decode %.2f ms/frame, to-BGRA %.2f ms, draw %.2f ms/call", sc->v_hwdec ? "GPU" : "CPU",
             sc->v_dec_ms / (double) sc->v_decoded,
             sc->v_cvt_ms / (double) sc->frames, sc->v_draw_ms / (double) sc->frames);
     if (sc->npres)
-        say("CPU：このプロセス %.0f ms（present 1 回 %.2f ms）・窓に描く糸 %.0f ms（1 回 %.2f ms）", proc_cpu_ms() - sc->cpu0,
+        say("CPU: process %.0f ms (%.2f ms/present), display thread %.0f ms (%.2f ms/call)", proc_cpu_ms() - sc->cpu0,
             (proc_cpu_ms() - sc->cpu0) / (double) sc->npres, sc->disp_cpu, sc->disp_cpu / (double) sc->npres);
-    if (sc->lat_n) say("present から窓に出るまで：平均 %.1f ms・いちばん長い %.1f ms（%llu 枚）", sc->lat_sum / (double) sc->lat_n, sc->lat_max,
+    if (sc->lat_n) say("present-to-window latency: avg %.1f ms, max %.1f ms (%llu frames)", sc->lat_sum / (double) sc->lat_n, sc->lat_max,
                        (unsigned long long) sc->lat_n);
-    if (sc->mbox) say("最新の絵だけ残す形：頼んだ絵 %llu 枚・頼まずに捨てた絵 %llu 枚・空きを待った %.0f ms", (unsigned long long) sc->mb_sent,
+    if (sc->mbox) say("mailbox mode: requested %llu frames, dropped %llu, waited for slot %.0f ms", (unsigned long long) sc->mb_sent,
                       (unsigned long long) sc->mb_drop, sc->mb_wait_ms);
     if (sc->mbox) mbox_release(sc);
     lat_flush();
@@ -7962,9 +7962,9 @@ static void move_to_monitor(HWND hwnd) {
         if (k >= 0 && k < 8) target = list[k];
     }
     MONITORINFO mi = { .cbSize = sizeof mi };
-    if (!target || !GetMonitorInfoA(target, &mi)) { say("窓を動かす先のモニターが見つからない（%s）", e); return; }
+    if (!target || !GetMonitorInfoA(target, &mi)) { say("target monitor for window move not found (%s)", e); return; }
     SetWindowPos(hwnd, NULL, mi.rcWork.left + 40, mi.rcWork.top + 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    say("窓をモニター（%ld, %ld）へ動かした", mi.rcWork.left, mi.rcWork.top);
+    say("moved window to monitor (%ld, %ld)", mi.rcWork.left, mi.rcWork.top);
 }
 
 // 窓のあるモニターの書き換えの速さ（分からなければ 60）
@@ -8015,7 +8015,7 @@ static VkResult VKAPI_CALL create_swapchain(VkDevice dv, const VkSwapchainCreate
         sc->low = sc->gap > 0;
         if (hz > 0) {
             timeBeginPeriod(1);
-            say("present を %.0f コマ/秒で区切る（%s）", hz, mf && atof(mf) > 0 ? "IPHONE_VK_MAX_FPS" : "書き換えに合わせる出し方");
+            say("capping present rate at %.0f FPS (%s)", hz, mf && atof(mf) > 0 ? "IPHONE_VK_MAX_FPS" : "vsync present mode");
         }
     }
     // 窓の絵を H.264 で受け取る：IPHONE_VK_VIDEO=1 のときで、受け手が名乗り、表示の糸を使い、この PC でほどけるとき。
@@ -8030,14 +8030,14 @@ static VkResult VKAPI_CALL create_swapchain(VkDevice dv, const VkSwapchainCreate
             const char *u = getenv("IPHONE_VK_UPSCALE");
 #ifdef _WIN32
             sc->upscale = sc->use_video && u && *u == '1' && (g_hw.caps & VR_CAP_UPSCALE);
-            if (u && *u == '1' && !sc->upscale) say("MetalFX で広げられない（H.264 でない・受け手が名乗らない）");
+            if (u && *u == '1' && !sc->upscale) say("MetalFX upscale unavailable (requires H.264 and receiver support)");
 #else
             sc->upscale = 0; // 広げた絵を出す別の窓は Windows だけ
-            if (u && *u == '1') say("MetalFX で広げるのは、Linux ではまだ使えない");
+            if (u && *u == '1') say("MetalFX upscale is not yet supported on Linux");
 #endif
             if (sc->upscale) {
                 sc->vw = (sc->w * 3 / 2 + 1) & ~1u, sc->vh = (sc->h * 3 / 2 + 1) & ~1u;
-                say("iPhone の MetalFX で %u x %u を %u x %u に広げ、別の窓に出す", sc->w, sc->h, sc->vw, sc->vh);
+                say("upscaling %u x %u -> %u x %u via iPhone MetalFX into separate window", sc->w, sc->h, sc->vw, sc->vh);
             }
         }
         if (sc->use_video) {
@@ -8049,30 +8049,30 @@ static VkResult VKAPI_CALL create_swapchain(VkDevice dv, const VkSwapchainCreate
             sc->v_gop = g && atoi(g) > 0 ? (uint32_t) atoi(g) : sc->v_fps * 10;
             sc->v_stream = (uint64_t) InterlockedIncrement64(&g_vstream);
             sc->v_need_key = 1;
-            say("窓の絵は H.264 で受け取る（%u kbps・%u コマ/秒・キーフレームは %u コマごと）", sc->v_kbps, sc->v_fps, sc->v_gop);
+            say("receiving frames via H.264 (%u kbps, %u FPS, keyframe every %u frames)", sc->v_kbps, sc->v_fps, sc->v_gop);
         }
     }
     // 最新の絵だけ残す形（IPHONE_VK_LATENCY）：JPEG を表示の糸で受け取り、前のコマを待たずに頼む（先送りの）形のときだけ。返事待ちの列を使えるのは 1 つの swapchain だけ
     if (mbox_want(ci->presentMode)) {
         const struct lat_form *lf = lat_form();
-        const char *why = !sc->use_jpeg ? "JPEG でない" : sc->use_video ? "H.264 の道" : !disp_thread_on() ? "表示の糸を使わない" : jpeg_lag() != 2 ? "受け手が先送りを名乗らない"
-                          : !sc->hwnd ? "窓がない" : sc->low ? "書き換えに合わせる区切りがあり、その場で受け取る" : NULL;
+        const char *why = !sc->use_jpeg ? "not JPEG" : sc->use_video ? "H.264 path" : !disp_thread_on() ? "display thread disabled" : jpeg_lag() != 2 ? "receiver lacks pipelined JPEG"
+                          : !sc->hwnd ? "no window" : sc->low ? "vsync cap active, using immediate receive" : NULL;
         const char *pd = getenv("IPHONE_VK_PEND");
         if (why) {
-            say("窓の絵は今までの形（%s）：頼みを %d コマ遅らせる", why, lf->lag);
+            say("present mode: legacy (%s), request lag %d frame(s)", why, lf->lag);
         } else if (pd && *pd == '1') {
-            say("窓の絵は今までの形（IPHONE_VK_PEND=1 と一緒には使えない）：頼みを %d コマ遅らせる", lf->lag);
+            say("present mode: legacy (incompatible with IPHONE_VK_PEND=1), request lag %d frame(s)", lf->lag);
         } else if (!mbox_claim(sc)) {
-            say("窓の絵は今までの形（ほかの swapchain が返事待ちの列を使っている）：頼みを %d コマ遅らせる", lf->lag);
+            say("present mode: legacy (another swapchain owns the pending queue), request lag %d frame(s)", lf->lag);
         } else {
             sc->mbox = 1;
             sc->mb_pipe = lf->pipe;
             sc->mb_wait = lf->wait;
-            say("窓の絵は表示の糸が受け取る形（%s・返事待ちは %d 個まで・%s・%s）", sc->mb_wait ? "空きを待つ" : "空きが無ければ捨てる", present_depth(),
-                sc->mb_pipe ? "先送りの JPEG" : "その場の JPEG", lf->lag ? "頼みを遅らせる" : "頼みを遅らせない");
+            say("present mode: display thread (%s, max %d in-flight, %s, %s)", sc->mb_wait ? "wait for slot" : "drop if full", present_depth(),
+                sc->mb_pipe ? "pipelined JPEG" : "immediate JPEG", lf->lag ? "delayed requests" : "no request delay");
         }
     } else {
-        say("窓の絵は今までの形（present が返事を待つ）：頼みを %d コマ遅らせる", lat_form()->lag);
+        say("present mode: legacy (synchronous present), request lag %d frame(s)", lat_form()->lag);
     }
     sc->cpu0 = proc_cpu_ms();
     sc->n = ci->minImageCount < 2 ? 2 : ci->minImageCount > 8 ? 8 : ci->minImageCount;
@@ -8133,8 +8133,8 @@ static VkResult VKAPI_CALL create_swapchain(VkDevice dv, const VkSwapchainCreate
     }
     if (r == VK_SUCCESS) get_queue(dv, fam, 0, &sc->q);
     if (r != VK_SUCCESS) { destroy_swapchain(dv, (VkSwapchainKHR) sc, NULL); return r; }
-    if (ci->oldSwapchain) say("swapchain を作り直した（%u x %u）", sc->w, sc->h);
-    else say("swapchain：%u x %u・%u 枚", sc->w, sc->h, sc->n);
+    if (ci->oldSwapchain) say("recreated swapchain (%u x %u)", sc->w, sc->h);
+    else say("swapchain: %u x %u, %u images", sc->w, sc->h, sc->n);
     sc->t0 = now_ms();
     rc_swapchain_made();
     *out = (VkSwapchainKHR) sc;
@@ -8386,7 +8386,7 @@ static void disp_stop(struct swapchain *sc) {
     sc->disp.thr = NULL;
     free(sc->disp.jpg.p);
     sc->disp.jpg.p = NULL;
-    if (sc->disp.dropped) say("窓に描く糸が間に合わず飛ばした絵：%llu 枚", (unsigned long long) sc->disp.dropped);
+    if (sc->disp.dropped) say("frames dropped by display thread: %llu", (unsigned long long) sc->disp.dropped);
 }
 
 // IPHONE_VK_DUMP=コマ番号:ファイル名 で、そのコマを PPM に書く（絵が正しいかを確かめる用）。
@@ -8401,7 +8401,7 @@ static void dump_frame_at(struct swapchain *sc, const uint8_t *px, uint64_t fram
             fprintf(fp, "P6\n%u %u\n255\n", sc->w, sc->h);
             for (size_t p = 0; p < (size_t) sc->w * sc->h; p++) { uint8_t rgb[3] = { px[p * 4 + 2], px[p * 4 + 1], px[p * 4] }; fwrite(rgb, 1, 3, fp); }
             fclose(fp);
-            say("%llu コマ目を %s に書いた", (unsigned long long) frame, strchr(dump, ':') + 1);
+            say("wrote frame %llu to %s", (unsigned long long) frame, strchr(dump, ':') + 1);
         }
     }
     ls_ctl_dump(sc->w, sc->h, px);
@@ -8484,13 +8484,13 @@ static DWORD WINAPI vdisp_thread(LPVOID arg) {
 #endif
     struct vdec d;
     if (!vdec_open(&d, 1)) {
-        say("H.264 のデコーダを作れない。窓の絵は JPEG に戻す");
+        say("failed to create H.264 decoder; falling back to JPEG");
         InterlockedExchange(&sc->v_broken, 1);
     } else {
 #ifdef _WIN32
-        say("H.264 を%sでほどく", d.hw ? " GPU（D3D11）" : "ソフト");
+        say("decoding H.264 on %s", d.hw ? "GPU (D3D11)" : "CPU (software)");
 #else
-        say("H.264 をソフト（libavcodec）でほどく");
+        say("decoding H.264 on CPU (libavcodec)");
 #endif
         sc->v_hwdec = d.hw;
     }
@@ -8535,7 +8535,7 @@ static DWORD WINAPI vdisp_thread(LPVOID arg) {
             int k = vdec_push(&d, a + VR_H264_HEAD, n - VR_H264_HEAD, tag);
             sc->v_dec_ms += now_ms() - t0;
             if (k < 0) {
-                say("H.264 をほどけなかった。キーフレームから始め直す");
+                say("H.264 decode failed; requesting keyframe to resync");
                 wait_key = 1;
                 InterlockedExchange(&sc->v_need_key, 1);
                 continue;
@@ -8628,7 +8628,7 @@ static void disp_give_video(struct swapchain *sc, const vr_buf *out) {
 
 // H.264 をやめて JPEG に戻す（受け手が縮められない・この PC でほどけない）。表示の糸は JPEG の物に替える
 static void video_fallback(struct swapchain *sc) {
-    say("窓の絵を H.264 で受け取れないので、この窓は JPEG に戻す");
+    say("cannot receive H.264 for this window; falling back to JPEG");
     sc->use_video = 0;
     disp_stop(sc);
     sc->disp.quit = 0;
@@ -8649,7 +8649,7 @@ static VkResult video_request(struct swapchain *sc, uint32_t j, uint64_t serial,
         // コマは頼んだ 2 つ後の present で届く（先送りより 1 コマ遅い）
         const char *l = getenv("IPHONE_VK_H264_LATE");
         late = async && (g_hw.caps & VR_CAP_H264_LATE) && l && *l == '1';
-        if (late) say("窓の絵（H.264）は、受け手が遅らせて写す（GPU を待たずに次のコマへ進む）");
+        if (late) say("H.264 frames use deferred readback on receiver (proceeding to next frame without GPU wait)");
     }
     if (sc->v_broken) return VK_ERROR_FEATURE_NOT_PRESENT;
     int key = InterlockedExchange(&sc->v_need_key, 0) != 0;
@@ -8840,12 +8840,12 @@ static void heat_tick(void) {
 // ・使えるメモリが IPHONE_VK_LOWMEM_MB（既定 500・0 で出さない）を切ったら 1 行、戻ったら 1 行
 // ・IPHONE_VK_STATUS_FILE=パス で、答えが届くたびに（約 2 秒ごと）最新の値を JSON 1 行でそのファイルに書く。パスの {pid} はプロセス番号に置き換える。
 //   別の道具（cluster.py など）が読める。書き換えの途中は読まれないよう「パス.tmp」に書いてから置き換える
-static const char *const HEAT_NAME[] = { "ふつう", "やや熱い", "熱い", "とても熱い" };
+static const char *const HEAT_NAME[] = { "normal", "warm", "hot", "very hot" };
 static const char *const HEAT_EN[] = { "nominal", "fair", "serious", "critical" };
 
 static const char *status_who(const vstat *s) {
     unsigned pl = (s->flags >> VR_STX_PLAT_SHIFT) & VR_STX_PLAT_MASK;
-    return s->ext && pl == VR_STX_PLAT_ANDROID ? "Android 端末" : "iPhone ";
+    return s->ext && pl == VR_STX_PLAT_ANDROID ? "Android device" : "iPhone";
 }
 
 static unsigned long my_pid(void) {
@@ -8909,9 +8909,9 @@ static void heat_warn(const vstat *s, int force) {
     if (!force && t - last < 30000) return;
     last = t;
     unsigned h = s->thermal & 3;
-    fprintf(stderr, "[iphone-vk] !!!! 警告：%sの熱が %s（%s）です。%s", status_who(s), HEAT_EN[h], HEAT_NAME[h],
-            h >= 3 ? "OS が GPU を大きく遅くします。冷ますか使うのをやめてください" : "OS が GPU を遅くし始めます。続けるなら冷ましてください");
-    if (s->ext && (s->flags & VR_STX_AVAIL)) fprintf(stderr, "（使えるメモリ %u MB）", s->avail_mb);
+    fprintf(stderr, "[iphone-vk] !!!! WARNING: %s thermal state is %s (%s). %s", status_who(s), HEAT_EN[h], HEAT_NAME[h],
+            h >= 3 ? "OS is heavily throttling the GPU. Cool the device or stop using it." : "OS is starting to throttle the GPU. Cool the device if continuing.");
+    if (s->ext && (s->flags & VR_STX_AVAIL)) fprintf(stderr, " (avail mem %u MB)", s->avail_mb);
     fputc('\n', stderr);
 }
 
@@ -8926,10 +8926,10 @@ static void mem_note(const vstat *s, int *low_mem) {
     if (thr > 0) {
         if (!low && (long long) s->avail_mb < thr) {
             low = 1;
-            fprintf(stderr, "[iphone-vk] !! %sの使えるメモリが %u MB まで減った（%lld MB 未満）。使い切ると OS にアプリを止められる\n", status_who(s), s->avail_mb, thr);
+            fprintf(stderr, "[iphone-vk] !! %s available memory dropped to %u MB (below %lld MB); OS may kill the app if exhausted\n", status_who(s), s->avail_mb, thr);
         } else if (low && (long long) s->avail_mb >= thr + thr / 4) {
             low = 0;
-            fprintf(stderr, "[iphone-vk] %sの使えるメモリが %u MB に戻った\n", status_who(s), s->avail_mb);
+            fprintf(stderr, "[iphone-vk] %s available memory recovered to %u MB\n", status_who(s), s->avail_mb);
         }
     }
     *low_mem = low;
@@ -8951,10 +8951,10 @@ static void heat_apply(VkResult r, const vstat *s) {
     if (gap > 0 && g_heat_gap <= 0) timeBeginPeriod(1);
     if (g_heat >= 0 || h > 0) {
         // 「熱：名前」の形と、名前のあとの最初の「。」は変えない（play_rec.py などが読む）。新しい情報は最後の「。」の後ろに足す
-        fprintf(stderr, "[iphone-vk] %sの熱：%s%s。%s", status_who(s), HEAT_NAME[h],
-                gap > 0 ? "。冷めるまでコマ数を落とす" : g_heat_gap > 0 ? "。コマ数を戻す" : "", HEAT_EN[h]);
-        if (s->ext && (s->flags & VR_STX_AVAIL)) fprintf(stderr, "・使えるメモリ %u MB", s->avail_mb);
-        if (s->ext && (s->flags & VR_STX_TEMP) && s->temp_dc != INT32_MIN) fprintf(stderr, "・温度 %.1f 度", s->temp_dc / 10.0);
+        fprintf(stderr, "[iphone-vk] %s thermal: %s%s (%s)", status_who(s), HEAT_NAME[h],
+                gap > 0 ? " (throttling FPS until cool)" : g_heat_gap > 0 ? " (restoring FPS)" : "", HEAT_EN[h]);
+        if (s->ext && (s->flags & VR_STX_AVAIL)) fprintf(stderr, ", avail mem %u MB", s->avail_mb);
+        if (s->ext && (s->flags & VR_STX_TEMP) && s->temp_dc != INT32_MIN) fprintf(stderr, ", temp %.1f C", s->temp_dc / 10.0);
         fputc('\n', stderr);
     }
     if (h >= 2) heat_warn(s, 1);
@@ -9171,14 +9171,14 @@ static VkResult VKAPI_CALL queue_present(VkQueue qh, const VkPresentInfoKHR *pi)
         if (direct < 0) {
             const char *e = getenv("IPHONE_VK_PEND");
             direct = !(e && *e == '1') && sc->use_jpeg && disp_thread_on() && jpeg_lag() == 2;
-            say(direct ? "窓の絵：前のコマを待たずに頼む" : "窓の絵：前のコマの描き終わりを待ってから頼む");
+            say(direct ? "present: requesting without waiting for previous frame" : "present: waiting for previous frame before requesting");
         }
         if (direct && sc->use_jpeg) {
             VkResult r = queue_submit(qh, 1, &si, VK_NULL_HANDLE);
             double tb = now_ms();
             // 測る用：IPHONE_VK_PRESENT_EVERY=N で N コマに 1 回だけ窓の絵を受け取る（GPU は全部描く）。絵を縮めて送る所の重さを切り分ける
             static int every = -1;
-            if (every < 0) { const char *e = getenv("IPHONE_VK_PRESENT_EVERY"); every = e && atoi(e) > 1 ? atoi(e) : 1; if (every > 1) say("窓の絵は %d コマに 1 回だけ受け取る（測る用）", every); }
+            if (every < 0) { const char *e = getenv("IPHONE_VK_PRESENT_EVERY"); every = e && atoi(e) > 1 ? atoi(e) : 1; if (every > 1) say("receiving 1 frame every %d presents (benchmark mode)", every); }
             if (r == VK_SUCCESS && every > 1 && serial % every) { g_stat.blits++; continue; }
             if (r == VK_SUCCESS) r = sc->low && sc->hwnd ? blit_now(sc, idx, serial) : present_blit(sc, idx, serial);
             g_stat.blit_ms += now_ms() - tb;
@@ -9189,7 +9189,7 @@ static VkResult VKAPI_CALL queue_present(VkQueue qh, const VkPresentInfoKHR *pi)
                 sc->slow_run = busy > sc->gap * 0.9 ? sc->slow_run + 1 : 0;
                 if (sc->slow_run >= 10) {
                     sc->low = 0;
-                    say("その場で受け取ると間に合わないので、先送りに切り替えた（1 コマ %.1f ms・区切り %.1f ms）", busy, sc->gap);
+                    say("immediate receive too slow; switching to pipelined mode (frame %.1f ms, budget %.1f ms)", busy, sc->gap);
                 }
             }
             if (pi->pResults) pi->pResults[i] = r;
@@ -9851,7 +9851,7 @@ static uint32_t *spv_sparse(const uint32_t *w, size_t nw, size_t *n) {
         static volatile LONG cnt;
         LONG c = InterlockedIncrement(&cnt);
         if (c <= 3 || (c & (c - 1)) == 0)
-            say("シェーダーの sparse の読み %zu か所・residency の問い合わせ %zu か所を、ふつうの読みと「いつもある」に直した（%ld 本目）", nsp, nres, c);
+            say("rewrote %zu sparse read(s) and %zu residency query/queries in shader to normal reads/resident (#%ld)", nsp, nres, c);
     }
 done:
     free(tdef); free(zero); free(tru); free(newc);
@@ -10057,7 +10057,7 @@ static uint32_t *spv_robust(const uint32_t *w, size_t nw, size_t *n) {
         static volatile LONG cnt;
         LONG c = InterlockedIncrement(&cnt);
         if (c <= 3 || (c & (c - 1)) == 0)
-            say("範囲の外の守り：storage buffer の添字 %d か所（うち読み %d）・texel buffer の読み %d・書き %d を直した（%ld 本目）", n_ac, n_ld, n_tx, n_tw, c);
+            say("bounds guard: patched %d storage buffer index(es) (%d loads), %d texel loads, %d texel stores (#%ld)", n_ac, n_ld, n_tx, n_tw, c);
     }
 done:
     free(tdef); free(rty); free(cval); free(ptee); free(psc); free(rtm); free(inb); free(nul);
@@ -10095,7 +10095,7 @@ static VkResult VKAPI_CALL create_shader(VkDevice dv, const VkShaderModuleCreate
         static int dbg = -1;
         if (dbg < 0) { const char *e = getenv("IPHONE_VK_PSB_DBG"); dbg = e && *e == '1'; }
         if (dbg && wi && wi->psb)
-            say("アドレスで読み書きするシェーダー %llu：印 %d・書く欄 %016llx・読む欄 %016llx", (unsigned long long) id, wi->psb,
+            say("BDA shader %llu: flag %d, write mask %016llx, read mask %016llx", (unsigned long long) id, wi->psb,
                 (unsigned long long) wi->pcw, (unsigned long long) wi->pcr);
     }
     wrm_put(id, wi);
@@ -10230,7 +10230,7 @@ static VkResult VKAPI_CALL create_dsl(VkDevice dv, const VkDescriptorSetLayoutCr
         for (uint32_t i = 0; i < ci->bindingCount; i++) vr_u32(&b, bfl->pBindingFlags[i]);
     } else if (bfl && l->var) {
         static LONG once;
-        if (!InterlockedExchange(&once, 1)) say("受け手が binding の flags を読めない（組み直しが要る）。数を確保のときに決める set は取れないかもしれない");
+        if (!InterlockedExchange(&once, 1)) say("receiver cannot read binding flags (rebuild required); variable-count descriptor sets may fail");
     }
     rpc_send(VR_CREATE_DSL, &b);
     free(b.p);
@@ -10327,7 +10327,7 @@ static VkResult VKAPI_CALL create_compute_pipelines(VkDevice dv, VkPipelineCache
         VkResult r = rpc_call(VR_CREATE_COMPUTE_PIPELINE, &b, NULL);
         free(b.p);
         if (tmp) destroy_shader(dv, tmp, NULL);
-        if (r != VK_SUCCESS) { say("compute pipeline を作れない (%d)", r); out[i] = VK_NULL_HANDLE; worst = r; continue; }
+        if (r != VK_SUCCESS) { say("failed to create compute pipeline (%d)", r); out[i] = VK_NULL_HANDLE; worst = r; continue; }
         out[i] = (VkPipeline) id;
         struct wrinfo *u = calloc(1, sizeof *u);
         if (u) wri_stage(&ci[i].stage, u);
@@ -10640,7 +10640,7 @@ static void copy_dsets(VkDevice dv, uint32_t nc, const VkCopyDescriptorSet *c) {
             n++;
         }
     }
-    if (missing) say("descriptor の写し：中身が分からない %u 個を飛ばした", missing);
+    if (missing) say("descriptor copy: skipped %u unknown source(s)", missing);
     if (n) update_dsets(dv, n, w, 0, NULL);
     free(w); free(ii); free(bi); free(tv); free(ash); free(asw);
 }
@@ -10650,7 +10650,7 @@ static void note_null_desc(uint32_t type) {
     static volatile LONG seen;
     if (type >= 32 || !vkd3d()) return;
     LONG bit = (LONG) 1 << type;
-    if (!(InterlockedOr(&seen, bit) & bit)) say("空の descriptor を書いた（種類 %u）", type);
+    if (!(InterlockedOr(&seen, bit) & bit)) say("wrote null descriptor (type %u)", type);
 }
 
 static void VKAPI_CALL update_dsets(VkDevice dv, uint32_t nw, const VkWriteDescriptorSet *w, uint32_t nc, const VkCopyDescriptorSet *c) {
@@ -10662,7 +10662,7 @@ static void VKAPI_CALL update_dsets(VkDevice dv, uint32_t nw, const VkWriteDescr
     for (uint32_t i = 0; i < nw; i++) if (KNOWN_DESC(w[i].descriptorType)) real++;
     vr_u32(&b, real);
     for (uint32_t i = 0; i < nw; i++) {
-        if (!KNOWN_DESC(w[i].descriptorType)) { say("この種類の descriptor（%d）はまだ扱わない", w[i].descriptorType); continue; }
+        if (!KNOWN_DESC(w[i].descriptorType)) { say("unsupported descriptor type (%d)", w[i].descriptorType); continue; }
         struct dset *s = (struct dset *) w[i].dstSet;
         vr_u64(&b, ID(s));
         vr_u32(&b, w[i].dstBinding);
@@ -10799,7 +10799,7 @@ static VkDescriptorSet push_take(VkDevice dv, struct dsl *l) {
             VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = 11, .pPoolSizes = ps };
             if (create_dpool(dv, &pc, NULL, &g_push_pool) != VK_SUCCESS) break;
             g_push_dev = dv;
-            say("push descriptor 用の pool を作った");
+            say("created pool for push descriptors");
         }
         VkDescriptorSetLayout lh = (VkDescriptorSetLayout) l;
         VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_push_pool,
@@ -10845,9 +10845,9 @@ static void VKAPI_CALL cmd_bind_sets(VkCommandBuffer cbh, VkPipelineBindPoint bp
 // push に使う set を取って持つ。取れなければ NULL
 static VkDescriptorSet push_set_for(struct cb *c, VkPipelineLayout layout, uint32_t set) {
     struct dsl *l = pl_set_layout(ID(layout), set);
-    if (!l) { say("push descriptor：pipeline layout の %u 番の形が分からない", set); return VK_NULL_HANDLE; }
+    if (!l) { say("push descriptor: unknown layout for set %u", set); return VK_NULL_HANDLE; }
     VkDescriptorSet s = push_take((VkDevice) c->d, l);
-    if (!s) { say("push descriptor の set を取れない"); return VK_NULL_HANDLE; }
+    if (!s) { say("failed to allocate push descriptor set"); return VK_NULL_HANDLE; }
     push_hold(c, l, s);
     return s;
 }
@@ -11557,7 +11557,7 @@ static void VKAPI_CALL cmd_draw_indexed(VkCommandBuffer cbh, uint32_t n, uint32_
 static void draw_indirect(VkCommandBuffer cbh, uint32_t op, VkBuffer bb, VkDeviceSize off, uint32_t n, uint32_t stride) {
     struct cb *c = (struct cb *) cbh;
     ls_ev(c, LE_DRAW, 0, 0, 1, 0, 0, 0);
-    if (gs_skip(c, "間接")) return;
+    if (gs_skip(c, "indirect")) return;
     vr_u32(&c->s, op);
     vr_u64(&c->s, ID(bb));
     vr_u64(&c->s, off);
@@ -11619,7 +11619,7 @@ static void VKAPI_CALL cmd_set_scissor(VkCommandBuffer cbh, uint32_t first, uint
 
 static void VKAPI_CALL cmd_copy_image_to_buffer(VkCommandBuffer cbh, VkImage im, VkImageLayout l, VkBuffer bb, uint32_t n, const VkBufferImageCopy *rg) {
     struct cb *c = (struct cb *) cbh;
-    if (im && ((struct img *) im)->bc) { say("BC：ほどいた画像を BC のままバッファへ読み出すことはまだできない（飛ばした）"); return; }
+    if (im && ((struct img *) im)->bc) { say("BC: reading back decoded image as BC into buffer is not supported yet (skipped)"); return; }
     ls_ev_xfer(c, VK_NULL_HANDLE, im);
     vr_u32(&c->s, VR_CMD_COPY_IMAGE_TO_BUFFER);
     vr_u64(&c->s, ID(im));
@@ -11693,7 +11693,7 @@ static void VKAPI_CALL cmd_copy_buffer_to_image(VkCommandBuffer cbh, VkBuffer bb
     if (ii && ii->bc) {
         // 全部の範囲をほどいて 1 つの一時バッファに並べ、そこから 1 回で写す（一時バッファを作る往復を 1 回にする）
         const struct buf *src = (const struct buf *) bb;
-        if (!src || !src->m || !src->m->shadow) { say("BC：CPU から見えないバッファからは写せない（飛ばした）"); return; }
+        if (!src || !src->m || !src->m->shadow) { say("BC: cannot copy from non-host-visible buffer (skipped)"); return; }
         lz_settle(src->m, src->memoff, src->size, LZ_OTHER);
         VkBufferImageCopy *r2 = malloc((n ? n : 1) * sizeof *r2);
         uint64_t total = 0;
@@ -11785,7 +11785,7 @@ static int need_cap(uint32_t cap, const char *what) {
     static int nt;
     for (int i = 0; i < nt; i++) if (told[i] == what) return 0;
     if (nt < 64) told[nt++] = what;
-    say("受け手が %s を知らないので飛ばした（古い受け手）", what);
+    say("receiver does not support %s; skipped (older receiver)", what);
     return 0;
 }
 
@@ -11897,7 +11897,7 @@ static void VKAPI_CALL cmd_resolve2(VkCommandBuffer cbh, const VkResolveImageInf
 
 // ---- 後から変える値（VkDynamicState の番号と u32 の並びで送る） ----
 static void put_dyn(VkCommandBuffer cbh, uint32_t cap, VkDynamicState st, uint32_t n, const void *v) {
-    if (!need_cap(cap, cap == VR_CAP_CMD10 ? "1.0 の値の変え方" : "extended dynamic state")) return;
+    if (!need_cap(cap, cap == VR_CAP_CMD10 ? "Vulkan 1.0 dynamic state" : "extended dynamic state")) return;
     struct cb *c = (struct cb *) cbh;
     ls_ev(c, LE_ST, 0, 0, 16 + (uint32_t) st % 40, 0, 0, 0);
     vr_u32(&c->s, VR_CMD_SET_DYNAMIC);
@@ -12695,7 +12695,7 @@ static VkResult VKAPI_CALL queue_bind_sparse(VkQueue qh, uint32_t n, const VkBin
     static volatile LONG calls;
     LONG c = InterlockedIncrement(&calls);
     if (c <= 3 || (c & (c - 1)) == 0)
-        say("vkQueueBindSparse %ld 回目：buffer %u・image（opaque）%u・image %u の結び付け。中身は動かさず、合図だけ送る", c, nb, no, ni);
+        say("vkQueueBindSparse #%ld: buffer %u, opaque image %u, image %u (signaling only, no data moved)", c, nb, no, ni);
     VkResult r = queue_submit(qh, n, si, f);
     free(si);
     free(tl);
@@ -12917,7 +12917,7 @@ static int qpv_get(uint64_t id, int del) {
 #define QRC_SPAN 4096
 static uint64_t g_qrc_hits, g_qrc_trips;
 static void qrc_print(void) {
-    fprintf(stderr, "[iphone-vk] query の値を覚えから答えた回数 %llu・まとめて読んだ往復 %llu\n",
+    fprintf(stderr, "[iphone-vk] query results served from cache %llu, batched read round-trips %llu\n",
             (unsigned long long) g_qrc_hits, (unsigned long long) g_qrc_trips);
 }
 static int qrc_on(void) {
@@ -13006,7 +13006,7 @@ static VkResult VKAPI_CALL create_qpool(VkDevice dv, const VkQueryPoolCreateInfo
     else if (ci->queryType == VK_QUERY_TYPE_PIPELINE_STATISTICS) nv = __builtin_popcount(ci->pipelineStatistics);
     else if (ci->queryType == VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR || ci->queryType == VK_QUERY_TYPE_ACCELERATION_STRUCTURE_SERIALIZATION_SIZE_KHR) nv = 1;
     if (nv > 0) qpv_put(id, nv, ci->queryCount, ci->queryType == VK_QUERY_TYPE_OCCLUSION ? 1 : ci->queryType == VK_QUERY_TYPE_PIPELINE_STATISTICS ? 2 : ci->queryType == VK_QUERY_TYPE_TIMESTAMP ? 3 : 0);
-    if (getenv("IPHONE_VK_QUERY_LOG")) say("query pool %llu：種類 %d・%u 個・統計 0x%x", (unsigned long long) id, ci->queryType, ci->queryCount, ci->pipelineStatistics);
+    if (getenv("IPHONE_VK_QUERY_LOG")) say("query pool %llu: type %d, count %u, stats 0x%x", (unsigned long long) id, ci->queryType, ci->queryCount, ci->pipelineStatistics);
     vr_buf b = { 0 };
     vr_u64(&b, ID(dv));
     vr_u64(&b, id);
@@ -13039,7 +13039,7 @@ static void VKAPI_CALL destroy_qpool(VkDevice dv, VkQueryPool qp, const VkAlloca
 // 返り値：1＝遮蔽で「見えている」と答える・2＝統計で 0 と答える・0＝受け手に聞く
 static int q_local(uint64_t qp) {
     static int occ_on = -1, ps_on = -1;
-    if (occ_on < 0) { const char *e = getenv("IPHONE_VK_OCC_VISIBLE"); occ_on = e && *e == '1'; if (occ_on) say("遮蔽の query は往復せず「見えている」と答える"); }
+    if (occ_on < 0) { const char *e = getenv("IPHONE_VK_OCC_VISIBLE"); occ_on = e && *e == '1'; if (occ_on) say("occlusion queries returning visible locally without round-trip"); }
     if (ps_on < 0) {
         const char *e = getenv("IPHONE_VK_PSTAT_LOCAL");
         ps_on = e && *e ? *e == '1' : g_hw.props.vendorID == 0x106b;
@@ -13058,7 +13058,7 @@ static int q_local(uint64_t qp) {
         // 既定は、アプリの名前が ANGLE のときだけ入れる。IPHONE_VK_TS_LOCAL=1 で必ず・=0 で入れない
         const char *e = getenv("IPHONE_VK_TS_LOCAL");
         ts_on = e && *e ? *e == '1' : g_app_angle;
-        if (ts_on) say("timestamp の query は往復せず、今の時刻で答える（ANGLE の毎コマの読みで次のコマが止まらないように）");
+        if (ts_on) say("timestamp queries returning local clock without round-trip (avoids ANGLE per-frame stalls)");
     }
     if (kind == 3 && ts_on) return 3;
     return 0;
@@ -13072,7 +13072,7 @@ static VkResult VKAPI_CALL get_qpool_results(VkDevice dv, VkQueryPool qp, uint32
     if (qlog) {
         static uint64_t last;
         static unsigned cnt;
-        if (ID(qp) != last || ++cnt % 5000 == 0) say("結果を読む pool %llu・%u から %u 個・flags 0x%x（%u 回目）", (unsigned long long) ID(qp), first, n, flags, cnt);
+        if (ID(qp) != last || ++cnt % 5000 == 0) say("get query results: pool %llu, first %u, count %u, flags 0x%x (#%u)", (unsigned long long) ID(qp), first, n, flags, cnt);
         last = ID(qp);
     }
     int local = q_local(ID(qp));
@@ -13260,28 +13260,28 @@ static void VKAPI_CALL cmd_end_query(VkCommandBuffer cbh, VkQueryPool qp, uint32
 // stream output（DirectX の SO）は運ばない。命令は飛ばし、最初の 1 回だけ記録に出す（SO の buffer には何も書かれない）
 static void xfb_note(const char *what) {
     static LONG once;
-    if (!InterlockedExchange(&once, 1)) say("transform feedback の命令（%s）は飛ばす（名乗りだけ）", what);
+    if (!InterlockedExchange(&once, 1)) say("ignoring transform feedback command (%s; advertised as stub only)", what);
 }
 static void VKAPI_CALL cmd_bind_xfb(VkCommandBuffer cbh, uint32_t first, uint32_t n, const VkBuffer *b, const VkDeviceSize *o, const VkDeviceSize *s) {
     ls_ev((struct cb *) cbh, LE_RISK, 0, 0, 6, 0, 0, 0);
     (void) cbh; (void) first; (void) n; (void) b; (void) o; (void) s;
-    xfb_note("つなぐ");
+    xfb_note("bind");
 }
 static void VKAPI_CALL cmd_begin_xfb(VkCommandBuffer cbh, uint32_t first, uint32_t n, const VkBuffer *b, const VkDeviceSize *o) {
     ls_ev((struct cb *) cbh, LE_RISK, 0, 0, 4, 0, 0, 0);
     (void) cbh; (void) first; (void) n; (void) b; (void) o;
-    xfb_note("始める");
+    xfb_note("begin");
 }
 static void VKAPI_CALL cmd_end_xfb(VkCommandBuffer cbh, uint32_t first, uint32_t n, const VkBuffer *b, const VkDeviceSize *o) {
     ls_ev((struct cb *) cbh, LE_RISK, 0, 0, 5, 0, 0, 0);
     (void) cbh; (void) first; (void) n; (void) b; (void) o;
-    xfb_note("終える");
+    xfb_note("end");
 }
 // 番号つきの query：0 番の stream はふつうの query と同じ。ほかの stream は飛ばす
 static void VKAPI_CALL cmd_begin_query_indexed(VkCommandBuffer cbh, VkQueryPool qp, uint32_t q, VkQueryControlFlags flags, uint32_t index) {
     ls_ev((struct cb *) cbh, LE_RISK, 0, 0, 7, 0, 0, 0);
     if (index == 0) cmd_begin_query(cbh, qp, q, flags);
-    else xfb_note("番号つきの query");
+    else xfb_note("indexed query");
 }
 static void VKAPI_CALL cmd_end_query_indexed(VkCommandBuffer cbh, VkQueryPool qp, uint32_t q, uint32_t index) {
     ls_ev((struct cb *) cbh, LE_RISK, 0, 0, 8, 0, 0, 0);
@@ -13290,7 +13290,7 @@ static void VKAPI_CALL cmd_end_query_indexed(VkCommandBuffer cbh, VkQueryPool qp
 static void VKAPI_CALL cmd_draw_xfb_count(VkCommandBuffer cbh, uint32_t ninst, uint32_t first, VkBuffer b, VkDeviceSize off, uint32_t coff, uint32_t stride) {
     ls_ev((struct cb *) cbh, LE_DRAW, 0, 0, 1, 0, 0, 0);
     (void) cbh; (void) ninst; (void) first; (void) b; (void) off; (void) coff; (void) stride;
-    xfb_note("書いた数で描く");
+    xfb_note("draw indirect byte count");
 }
 
 static void VKAPI_CALL cmd_write_timestamp(VkCommandBuffer cbh, VkPipelineStageFlagBits st, VkQueryPool qp, uint32_t q) {
@@ -13461,8 +13461,8 @@ struct accel { uint64_t addr; struct buf *b; uint64_t off, size; uint32_t type; 
 
 static VkResult VKAPI_CALL create_accel(VkDevice dv, const VkAccelerationStructureCreateInfoKHR *ci, const VkAllocationCallbacks *a, VkAccelerationStructureKHR *out) {
     (void) a;
-    if (!rt_on()) { say("acceleration structure：受け手が持たない"); return VK_ERROR_OUT_OF_HOST_MEMORY; }
-    if (ci->deviceAddress) say("acceleration structure：capture replay のアドレスは使えない（無視する）");
+    if (!rt_on()) { say("acceleration structure: not supported by receiver"); return VK_ERROR_OUT_OF_HOST_MEMORY; }
+    if (ci->deviceAddress) say("acceleration structure: capture-replay address not supported (ignored)");
     struct accel *x = calloc(1, sizeof *x);
     if (!x) return VK_ERROR_OUT_OF_HOST_MEMORY;
     x->b = (struct buf *) (uintptr_t) ci->buffer;
@@ -13481,7 +13481,7 @@ static VkResult VKAPI_CALL create_accel(VkDevice dv, const VkAccelerationStructu
     if (r == VK_SUCCESS && o.n >= 8) memcpy(&x->addr, o.p, 8);
     free(b.p);
     free(o.p);
-    if (r != VK_SUCCESS) { say("acceleration structure を作れない (%d)", r); free(x); return r; }
+    if (r != VK_SUCCESS) { say("failed to create acceleration structure (%d)", r); free(x); return r; }
     *out = (VkAccelerationStructureKHR) (uintptr_t) x;
     return VK_SUCCESS;
 }
@@ -13558,7 +13558,7 @@ static void put_geoms(vr_buf *b, const VkAccelerationStructureBuildGeometryInfoK
                     }
             }
         } else {
-            say("acceleration structure：知らない geometry の種類 %d", ge->geometryType);
+            say("acceleration structure: unknown geometry type %d", ge->geometryType);
         }
     }
 }
@@ -13614,7 +13614,7 @@ static void VKAPI_CALL accel_sizes(VkDevice dv, VkAccelerationStructureBuildType
 static void VKAPI_CALL cmd_build_accel(VkCommandBuffer cbh, uint32_t n, const VkAccelerationStructureBuildGeometryInfoKHR *bi,
                                        const VkAccelerationStructureBuildRangeInfoKHR *const *rg) {
     struct cb *c = (struct cb *) cbh;
-    if (!rt_on()) { say("acceleration structure の build：受け手が持たないので飛ばした"); return; }
+    if (!rt_on()) { say("acceleration structure build: not supported by receiver (skipped)"); return; }
     vr_u32(&c->s, VR_CMD_BUILD_ACCEL);
     vr_u32(&c->s, n);
     for (uint32_t i = 0; i < n; i++) {
@@ -13637,14 +13637,14 @@ static void VKAPI_CALL cmd_build_accel(VkCommandBuffer cbh, uint32_t n, const Vk
 static void VKAPI_CALL cmd_build_accel_indirect(VkCommandBuffer cbh, uint32_t n, const VkAccelerationStructureBuildGeometryInfoKHR *bi,
                                                 const VkDeviceAddress *addr, const uint32_t *stride, const uint32_t *const *maxp) {
     (void) cbh; (void) n; (void) bi; (void) addr; (void) stride; (void) maxp;
-    say("acceleration structure の間接の build はまだ運ばない（名乗っていない）。飛ばした");
+    say("indirect acceleration structure build not supported (skipped)");
 }
 
 static void VKAPI_CALL cmd_copy_accel(VkCommandBuffer cbh, const VkCopyAccelerationStructureInfoKHR *i) {
     struct cb *c = (struct cb *) cbh;
     if (!rt_on()) return;
     if (i->mode != VK_COPY_ACCELERATION_STRUCTURE_MODE_CLONE_KHR && i->mode != VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR) {
-        say("acceleration structure の写し：mode %d はまだ運ばない", i->mode);
+        say("acceleration structure copy: mode %d not supported", i->mode);
         return;
     }
     vr_u32(&c->s, VR_CMD_COPY_ACCEL);
@@ -13655,12 +13655,12 @@ static void VKAPI_CALL cmd_copy_accel(VkCommandBuffer cbh, const VkCopyAccelerat
 
 static void VKAPI_CALL cmd_copy_accel_to_mem(VkCommandBuffer cbh, const VkCopyAccelerationStructureToMemoryInfoKHR *i) {
     (void) cbh; (void) i;
-    say("acceleration structure をメモリに書き出す（serialize）はまだ運ばない。飛ばした");
+    say("acceleration structure serialize to memory not supported (skipped)");
 }
 
 static void VKAPI_CALL cmd_copy_mem_to_accel(VkCommandBuffer cbh, const VkCopyMemoryToAccelerationStructureInfoKHR *i) {
     (void) cbh; (void) i;
-    say("メモリから acceleration structure を読む（deserialize）はまだ運ばない。飛ばした");
+    say("acceleration structure deserialize from memory not supported (skipped)");
 }
 
 static void VKAPI_CALL cmd_write_accel_props(VkCommandBuffer cbh, uint32_t n, const VkAccelerationStructureKHR *as, VkQueryType qt, VkQueryPool qp, uint32_t first) {
@@ -13684,27 +13684,27 @@ static void VKAPI_CALL accel_compat(VkDevice dv, const VkAccelerationStructureVe
 static VkResult VKAPI_CALL host_build_accel(VkDevice dv, VkDeferredOperationKHR op, uint32_t n, const VkAccelerationStructureBuildGeometryInfoKHR *bi,
                                             const VkAccelerationStructureBuildRangeInfoKHR *const *rg) {
     (void) dv; (void) op; (void) n; (void) bi; (void) rg;
-    say("acceleration structure を CPU で作る道は運ばない（名乗っていない）");
+    say("CPU acceleration structure build not supported");
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 static VkResult VKAPI_CALL host_copy_accel(VkDevice dv, VkDeferredOperationKHR op, const VkCopyAccelerationStructureInfoKHR *i) {
     (void) dv; (void) op; (void) i;
-    say("acceleration structure を CPU で写す道は運ばない（名乗っていない）");
+    say("CPU acceleration structure copy not supported");
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 static VkResult VKAPI_CALL host_copy_accel_to_mem(VkDevice dv, VkDeferredOperationKHR op, const VkCopyAccelerationStructureToMemoryInfoKHR *i) {
     (void) dv; (void) op; (void) i;
-    say("acceleration structure を CPU で書き出す道は運ばない（名乗っていない）");
+    say("CPU acceleration structure serialize not supported");
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 static VkResult VKAPI_CALL host_copy_mem_to_accel(VkDevice dv, VkDeferredOperationKHR op, const VkCopyMemoryToAccelerationStructureInfoKHR *i) {
     (void) dv; (void) op; (void) i;
-    say("acceleration structure を CPU で読み込む道は運ばない（名乗っていない）");
+    say("CPU acceleration structure deserialize not supported");
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 static VkResult VKAPI_CALL host_write_accel_props(VkDevice dv, uint32_t n, const VkAccelerationStructureKHR *as, VkQueryType qt, size_t sz, void *data, size_t stride) {
     (void) dv; (void) n; (void) as; (void) qt; (void) sz; (void) data; (void) stride;
-    say("acceleration structure の大きさを CPU で読む道は運ばない（名乗っていない）");
+    say("CPU acceleration structure size query not supported");
     return VK_ERROR_OUT_OF_HOST_MEMORY;
 }
 
@@ -13733,7 +13733,7 @@ static VkResult VKAPI_CALL defer_join(VkDevice dv, VkDeferredOperationKHR op) { 
     X(vkGetDeviceMemoryOpaqueCaptureAddress) X(vkCmdExecuteCommands)
 #define NY_FN(n) \
     static VkResult VKAPI_CALL ny_##n(void) { \
-        say("まだ中継していない入口が呼ばれた：%s", #n); \
+        say("called unimplemented entrypoint: %s", #n); \
         return VK_ERROR_FEATURE_NOT_PRESENT; \
     }
 NOT_YET(NY_FN)
@@ -14111,7 +14111,7 @@ static PFN_vkVoidFunction lookup(const char *pName) {
 static PFN_vkVoidFunction VKAPI_CALL get_device_proc(VkDevice d, const char *pName) {
     (void) d;
     PFN_vkVoidFunction f = lookup_device(pName);
-    if (!f) say("まだ無い入口：%s", pName);
+    if (!f) say("missing entrypoint: %s", pName);
     return f;
 }
 
@@ -14124,7 +14124,7 @@ EXPORT PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance i, con
     (void) i;
     if (!strcmp(pName, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction) vk_icdGetInstanceProcAddr;
     PFN_vkVoidFunction f = lookup(pName);
-    if (!f && strstr(pName, "Surface")) say("インスタンスの入口が無い：%s", pName);
+    if (!f && strstr(pName, "Surface")) say("missing instance entrypoint: %s", pName);
     return f;
 }
 

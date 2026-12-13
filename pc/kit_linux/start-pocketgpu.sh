@@ -19,19 +19,34 @@ self=$(readlink -f -- "${BASH_SOURCE[0]}")
 KIT=$(dirname -- "$self")
 PROBE="$KIT/bin/pgpu-probe"
 RUN="$KIT/run-on-iphone-gpu.sh"
-JSON="$KIT/lib/x86_64/iphone_icd.x86_64.json"
 LOGFILE="$KIT/pocketgpu-start-log.txt"
 TOTAL=8
 ALLOK=1
 DEV=
 PROTO=3
 APPVER=
+KIT_PLATFORM=
 if [ -r "$KIT/tools/kit.ini" ]; then
     while IFS='=' read -r k v; do
         v=${v%$'\r'}
-        case "$k" in proto) PROTO=$v ;; app) APPVER=$v ;; esac
+        case "$k" in proto) PROTO=$v ;; app) APPVER=$v ;; platform) KIT_PLATFORM=$v ;; esac
     done < "$KIT/tools/kit.ini"
 fi
+KIT_ARCH=
+case "$KIT_PLATFORM" in
+linux-*) KIT_ARCH=${KIT_PLATFORM#linux-} ;;
+esac
+if [ -z "$KIT_ARCH" ]; then
+    if [ -r "$KIT/lib/aarch64/iphone_icd.aarch64.json" ] || [ -f "$KIT/lib/aarch64/libiphone_icd.so" ]; then
+        KIT_ARCH=aarch64
+    elif [ -r "$KIT/lib/x86_64/iphone_icd.x86_64.json" ] || [ -f "$KIT/lib/x86_64/libiphone_icd.so" ]; then
+        KIT_ARCH=x86_64
+    else
+        KIT_ARCH=x86_64
+    fi
+fi
+[ -n "$KIT_PLATFORM" ] || KIT_PLATFORM="linux-$KIT_ARCH"
+JSON="$KIT/lib/$KIT_ARCH/iphone_icd.$KIT_ARCH.json"
 
 ja=0
 case "${PGPU_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in ja*) ja=1 ;; esac
@@ -161,13 +176,20 @@ out "$(M 'iPhone の GPU を使うために必要な項目を、順にチェッ�
 step 1 "$(M 'この PC' 'This PC')"
 ARCH=$(uname -m)
 KREL=$(uname -r)
-if [ "$ARCH" != x86_64 ]; then
-    ng "$(M "このキットは x86_64 の PC 用です。この PC は $ARCH です。" "This kit is for x86_64 PCs. This PC is $ARCH.")"
+if [ "$ARCH" != "$KIT_ARCH" ]; then
+    case "$ARCH" in
+    x86_64 | aarch64)
+        ng "$(M "このキットは $KIT_ARCH の PC 用です。この PC は $ARCH です。linux-$ARCH 版のキットをダウンロードしてください。" "This kit is for $KIT_ARCH PCs. This PC is $ARCH. Download the linux-$ARCH kit.")"
+        ;;
+    *)
+        ng "$(M "このキットは $KIT_ARCH の PC 用です。この PC は $ARCH です。対応しているのは linux-x86_64 と linux-aarch64 です。" "This kit is for $KIT_ARCH PCs. This PC is $ARCH. Supported Linux kits are linux-x86_64 and linux-aarch64.")"
+        ;;
+    esac
     stop_here
 fi
 GLIBC=$(getconf GNU_LIBC_VERSION 2> /dev/null | awk '{print $2}')
-ok "$(M "${OS_NAME:-Linux}・カーネル $KREL・glibc ${GLIBC:-?}・x86_64" "${OS_NAME:-Linux}, kernel $KREL, glibc ${GLIBC:-?}, x86_64")"
-LOG+=("      family=$FAMILY")
+ok "$(M "${OS_NAME:-Linux}・カーネル $KREL・glibc ${GLIBC:-?}・$ARCH" "${OS_NAME:-Linux}, kernel $KREL, glibc ${GLIBC:-?}, $ARCH")"
+LOG+=("      family=$FAMILY kit=$KIT_PLATFORM")
 for f in "$PROBE" "$RUN" "$KIT/start-pocketgpu.sh"; do [ -x "$f" ] || chmod +x "$f" 2> /dev/null; done
 "$PROBE" usb > /dev/null 2>&1
 if [ $? -ge 126 ]; then

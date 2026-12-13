@@ -90,7 +90,7 @@ static void ls_ctl_dump(uint32_t w, uint32_t h, const uint8_t *px) {
     fprintf(o, "P6\n%u %u\n255\n", w, h);
     for (size_t i = 0; i < (size_t) w * h; i++) { uint8_t rgb[3] = { px[i * 4 + 2], px[i * 4 + 1], px[i * 4] }; fwrite(rgb, 1, 3, o); }
     fclose(o);
-    say("[ls] %s に絵を書いた（opt=%d）", q, g_ls_opt);
+    say("[ls] wrote diagram to %s (opt=%d)", q, g_ls_opt);
 }
 
 static void *ls_get_locked(uint64_t k) {
@@ -573,7 +573,7 @@ static int ls_gap_parse(const uint8_t *p, size_t n, struct img **imgs, int *nimg
                 memcpy(&sq, p + q + (size_t) k * 52 + 16, 4);
                 memcpy(&dq, p + q + (size_t) k * 52 + 20, 4);
                 memcpy(&im, p + q + (size_t) k * 52 + 24, 8);
-                if (g_ls_dbg) { static int dbgn; if (dbgn++ < 12 && !(ol == nw2 && sq == dq)) say("[ls] 間の image barrier：画像 %x 古い layout %u 新しい layout %u 持ち主 %u→%u", (unsigned) (im & 0xffffff), ol, nw2, sq, dq); }
+                if (g_ls_dbg) { static int dbgn; if (dbgn++ < 12 && !(ol == nw2 && sq == dq)) say("[ls] inter-pass image barrier: image %x old layout %u new layout %u queue %u->%u", (unsigned) (im & 0xffffff), ol, nw2, sq, dq); }
                 if (ol == nw2 && sq == dq) continue;   // layout も持ち主も変えない（同期だけ）。位置を変えても画像の状態は変わらない
                 if (*nimg >= max) return 0;
                 imgs[(*nimg)++] = (struct img *) (uintptr_t) im;
@@ -679,7 +679,7 @@ static int ls_has_risk(const struct cb *c, size_t from, size_t to) {
 }
 
 struct lsgroup { size_t m[8]; int n; size_t first_ev, last_ev; double bytes; struct img *att[12]; int natt; };
-static const char *const LS_MREJ[] = { "attachment が違う・形が違う", "間の命令が barrier だけではない", "間の pass を前へ動かせない", "状態を引き継ぐ", "query・geometry・2 次 cb がある", "LOAD・STORE の指定が違う", "ほかの直しと重なる", "間の barrier の画像が group の画像と重なる" };
+static const char *const LS_MREJ[] = { "different attachment/format", "non-barrier commands between passes", "cannot hoist intervening pass", "carries state", "has query/geometry/secondary cb", "LOAD/STORE ops differ", "overlaps another rewrite", "intervening barrier image overlaps group" };
 
 static void ls_mark_poison(struct lsplan *pl, uint32_t a, struct img *im, int isdepth) {
     if (!g_ls_poison || a >= 10) return;
@@ -694,7 +694,7 @@ static void ls_process(struct cb *c) {
     ls_snapshot();
     if (!c->nlse) return;
     int logging = g_ls_log_frame >= 0 && (int) g_stat.presents + 1 == g_ls_log_frame;
-    if (logging) fprintf(stderr, "[ls] ==== command buffer %llu・出来事 %zu・presents %llu\n", (unsigned long long) g_lsst.cb_n, c->nlse, (unsigned long long) g_stat.presents);
+    if (logging) fprintf(stderr, "[ls] ==== command buffer %llu, events %zu, presents %llu\n", (unsigned long long) g_lsst.cb_n, c->nlse, (unsigned long long) g_stat.presents);
     uint32_t opt = (uint32_t) g_ls_opt;
     size_t nev = c->nlse;
     g_lsst.cb_n++;
@@ -748,7 +748,7 @@ static void ls_process(struct cb *c) {
         struct lsf *f = ls_get(c->lse[i].b);
         passno++;
         g_lsst.passes++;
-        if (!r || !f || r->kind != 3 || f->kind != 2) { if (logging) fprintf(stderr, "[ls] pass %zu：render pass か framebuffer を覚えていない\n", passno); continue; }
+        if (!r || !f || r->kind != 3 || f->kind != 2) { if (logging) fprintf(stderr, "[ls] pass %zu: unknown render pass or framebuffer\n", passno); continue; }
         int simple = r->ok && !multi[i] && !unk;
         int ds_unused = 1;
         for (size_t k = i + 1; k < j && ds_unused; k++) {
@@ -785,7 +785,7 @@ static void ls_process(struct cb *c) {
                     const struct lsev *ce = &c->lse[pk];
                     int dsclear = ce->x == 2;
                     if (dsclear == isdepth && !ls_any_clear(r, a) && !r->ro[a] && at->fmt == im->ls_fmt) {
-                        why_l = "画像を消した直後→CLEAR";
+                        why_l = "right after image clear -> CLEAR";
                         ls_count(LC_CLRIMG, 0, px);
                         if (opt & 1) {
                             const uint8_t *cp = c->s.p + ce->z;
@@ -815,7 +815,7 @@ static void ls_process(struct cb *c) {
                         uint32_t cvc_a = pa->cvc;
                         if (aa >= 0 && ra->role[aa] == r->role[a] && ls_all_clear(ra, (uint32_t) aa) && ls_area_full(&pa->area, im) && (uint32_t) aa < cvc_a &&
                             !ls_any_clear(r, a) && !r->ro[a] && ra->a[aa].fmt == at->fmt) {
-                            why_l = "消すだけの pass の直後→CLEAR";
+                            why_l = "right after clear-only pass -> CLEAR";
                             ls_count(LC_CLRPASS, 0, px);
                             if (opt & 1) {
                                 const uint8_t *bpa = c->s.p + c->lse[ka].x;
@@ -860,7 +860,7 @@ static void ls_process(struct cb *c) {
                         }
                         uint32_t need = (ld_cd ? (asp & (LS_ASPECT_COLOR | LS_ASPECT_DEPTH)) : 0) | (ld_s ? LS_ASPECT_STENCIL : 0);
                         if (need && (got & need) == need) {
-                            why_l = "pass の頭で全面を消している→LOAD やめる";
+                            why_l = "full-screen clear at start of pass -> drop LOAD";
                             ls_count(LC_CLRATT, 0, px);
                             if (opt & 2) {
                                 pl->mask |= 2u << (3 * a);
@@ -873,12 +873,12 @@ static void ls_process(struct cb *c) {
             }
             if ((opt & 64) && stores && okatt && !why_s[0]) {   // 試験用の「わざとの間違い」：次に何があっても書き戻しをやめる。壊れた絵を見つけられるかの確かめ
                 for (size_t k = j + 1; k < nev; k++)
-                    if (ls_touch(&c->lse[k], &pre[k], im)) { pl->mask |= 4u << (3 * a); ls_mark_poison(pl, a, im, isdepth); why_s = "（試験の間違い）"; break; }
+                    if (ls_touch(&c->lse[k], &pre[k], im)) { pl->mask |= 4u << (3 * a); ls_mark_poison(pl, a, im, isdepth); why_s = " (test mismatch)"; break; }
             }
             if (isdepth && ds_unused && r->role[a] == 2 && (loads || stores)) {
                 double nb = (double) (loads + stores);
                 ls_count(LC_DEPTH_UNUSED, 0, px * nb);
-                if (!why_l[0] && !why_s[0]) why_l = "深さを使わない pass";
+                if (!why_l[0] && !why_s[0]) why_l = "pass does not use depth";
             }
             // ---- STORE を減らす ----
             if (stores && okatt) {
@@ -895,7 +895,7 @@ static void ls_process(struct cb *c) {
                     if (slot >= 0) { g_lspend[slot].im = im; g_lspend[slot].bytes = px * ls_bpp(at->fmt); g_lspend[slot].only_att = ls_att_only(im); }
                 }
                 if (nextk == 2 && c->lse[nk].y && !ls_maybe_used(c, pre, im, j, nk)) {
-                    why_s = "次に画像全体を消す→STORE やめる";
+                    why_s = "next op clears full image -> drop STORE";
                     ls_count(LC_STORE_NEXT_CLEAR, 0, px);
                     if (opt & 4) { pl->mask |= 4u << (3 * a); ls_mark_poison(pl, a, im, isdepth); ls_count(LC_STORE_NEXT_CLEAR, 1, px); }
                 } else if (nextk == 1 && c->lse[nk].k == LE_RPB && !ls_maybe_used(c, pre, im, j, nk)) {
@@ -909,7 +909,7 @@ static void ls_process(struct cb *c) {
                             if (vn && vn->kind == 1 && vn->im == im) { na2 = (int) q; break; }
                         }
                         if (na2 >= 0 && (rn->role[na2] == 1 || rn->role[na2] == 2) && ls_no_load(rn, (uint32_t) na2) && ls_area_full(&pn->area, im)) {
-                            why_s = "次の pass が読み込まずに始まる→STORE やめる";
+                            why_s = "next pass starts without LOAD -> drop STORE";
                             ls_count(LC_STORE_NEXT_CLEAR, 0, px);
                             if (opt & 4) { pl->mask |= 4u << (3 * a); ls_mark_poison(pl, a, im, isdepth); ls_count(LC_STORE_NEXT_CLEAR, 1, px); }
                         }
@@ -918,7 +918,7 @@ static void ls_process(struct cb *c) {
             }
             if (logging) {
                 unsigned seen[40]; int ns = 0;
-                fprintf(stderr, "[ls]   pass %zu att%u 画像 %x 内で読む：", passno, a, (unsigned) ((uintptr_t) im & 0xffffff));
+                fprintf(stderr, "[ls]   pass %zu att%u image %x read inside: ", passno, a, (unsigned) ((uintptr_t) im & 0xffffff));
                 for (size_t k = i + 1; k < j; k++)
                     if (c->lse[k].k == LE_BIND) for (int q = 0; q < pre[k].n; q++) {
                         unsigned id = (unsigned) ((uintptr_t) pre[k].im[q] & 0xffffff);
@@ -931,13 +931,13 @@ static void ls_process(struct cb *c) {
             if (logging) {
                 size_t pe = 0;
                 for (size_t k = i; k-- > 0;) if (c->lse[k].k == LE_RPE) { pe = c->lse[k].x + 4; break; }
-                fprintf(stderr, "[ls] 隙間 %zu バイト：", (size_t) c->lse[i].x - pe);
+                fprintf(stderr, "[ls] gap %zu bytes: ", (size_t) c->lse[i].x - pe);
                 if (c->lse[i].x > pe) ls_gap_dump(c->s.p + pe, c->lse[i].x - pe);
                 fprintf(stderr, "\n");
             }
             if (logging)
-                fprintf(stderr, "[ls] pass %zu(draw %d%s) att%u %s fmt=%u %ux%u 読み込み=%s 書き戻し=%s 使い道=%u | 読み込み：%s | 書き戻し：%s\n", passno, ndraws[i] % 100000,
-                        multi[i] ? "・subpass 複数" : "", a, isdepth ? "深さ" : "色", at->fmt, im->ls_w, im->ls_h, ls_opname(at->load, 0), ls_opname(at->store, 1), r->role[a],
+                fprintf(stderr, "[ls] pass %zu(draw %d%s) att%u %s fmt=%u %ux%u load=%s store=%s role=%u | load: %s | store: %s\n", passno, ndraws[i] % 100000,
+                        multi[i] ? ", multi-subpass" : "", a, isdepth ? "depth" : "color", at->fmt, im->ls_w, im->ls_h, ls_opname(at->load, 0), ls_opname(at->store, 1), r->role[a],
                         why_l, why_s);
         }
     }
@@ -995,7 +995,7 @@ static void ls_process(struct cb *c) {
             if (!rb || !fb || rb->kind != 3 || fb->kind != 2) break;
             if (ls_has_risk(c, k, kj)) {
                 g_lsst.mrej[4]++;
-                if (g_ls_dbg && g_lsst.mrej[4] < 5) for (size_t z = k; z <= kj; z++) if (c->lse[z].k == LE_RISK || c->lse[z].k == LE_UNK) say("[ls] 危ない命令 種類 %d 番号 %u（pass 出来事 %zu）", c->lse[z].k, c->lse[z].x, k);
+                if (g_ls_dbg && g_lsst.mrej[4] < 5) for (size_t z = k; z <= kj; z++) if (c->lse[z].k == LE_RISK || c->lse[z].k == LE_UNK) say("[ls] risky command kind %d op %u (pass event %zu)", c->lse[z].k, c->lse[z].x, k);
                 break;
             }
             struct lssum sm;
@@ -1072,7 +1072,7 @@ static void ls_process(struct cb *c) {
         ls_count(LC_MERGE, 0, bytes);
         g_lsst.merge_groups++;
         g_lsst.merge_members += (uint64_t) g.n;
-        if (logging) fprintf(stderr, "[ls] まとめ：pass %d 個（出来事 %zu〜%zu）・減る LOAD と STORE %.1f MB\n", g.n, g.first_ev, g.last_ev, bytes / 1048576.0);
+        if (logging) fprintf(stderr, "[ls] merge: %d passes (events %zu-%zu), saved LOAD+STORE %.1f MB\n", g.n, g.first_ev, g.last_ev, bytes / 1048576.0);
         for (int mi = 0; mi < g.n; mi++) used[g.m[mi]] = 1;
         if (opt & 16) groups[ngroups++] = g;
         i = endof[g.m[g.n - 1]];
@@ -1133,7 +1133,7 @@ static void ls_process(struct cb *c) {
                 vr_put(&pb, c->s.p + y0, y1 - y0);
             }
             vr_put(&pb, c->s.p + a1, 4);
-            if (g_ls_dbg) say("[ls] group %d 個 区間 %zu〜%zu（%zu バイト）を %zu バイトに置き換え", g->n, rs, re, re - rs, pb.n);
+            if (g_ls_dbg) say("[ls] replaced group of %d passes, span %zu-%zu (%zu bytes) -> %zu bytes", g->n, rs, re, re - rs, pb.n);
             ed[ne++] = (struct lsedit) { rs, re - rs, 4, 0, pb.p, pb.n };
             g_lsst.merge_done += (uint64_t) (g->n - 1);
             g_lsst.merge_done_b += g->bytes;
@@ -1188,7 +1188,7 @@ static void ls_process(struct cb *c) {
                         if ((m & 4) && (s1 || s2)) { g_lsst.rm_store_n++; g_lsst.rm_store_b += bb; }
                     }
                 }
-                if (g_ls_dbg) say("[ls] render pass %llx を %llx に差し替え（mask 0x%x）", (unsigned long long) e->a, (unsigned long long) newrp, pl->mask);
+                if (g_ls_dbg) say("[ls] replaced render pass %llx with %llx (mask 0x%x)", (unsigned long long) e->a, (unsigned long long) newrp, pl->mask);
             }
             if (ok) {
                 vr_put(&nb, c->s.p + at, c->s.n - at);
@@ -1196,7 +1196,7 @@ static void ls_process(struct cb *c) {
                 c->s = nb;
             } else {
                 free(nb.p);
-                say("[ls] 差し替えの場所が重なった（直さない）");
+                say("[ls] replacement spans overlapped (skipped)");
             }
         }
         for (size_t q = 0; q < ne; q++) free(ed[q].ins);
@@ -1213,39 +1213,39 @@ static void ls_process(struct cb *c) {
 }
 
 static void ls_print(void) {
-    static const char *nm[LC_N] = { "直前に画像全体を消している→CLEAR で始める", "直前の「消すだけ」の pass→CLEAR で始める＋あちらの STORE をやめる", "pass の頭で全面を消している→LOAD をやめる", "次に全部書き直す→STORE をやめる", "深さを使わない pass の深さ（LOAD と STORE の合計の画素。直すなら LOAD_OP_NONE が要る）", "同じ attachment の pass どうしを 1 つにまとめる（間の pass を前に動かす）" };
-    fprintf(stderr, "  [ls] command buffer %llu・render pass %llu・LOAD の attachment %llu（%.1f M 画素）・STORE の attachment %llu（%.1f M 画素）\n", (unsigned long long) g_lsst.cb_n,
+    static const char *nm[LC_N] = { "full image cleared right before -> start with CLEAR", "preceding clear-only pass -> start with CLEAR + drop its STORE", "full-screen clear at pass start -> drop LOAD", "full overwrite next -> drop STORE", "unused depth in pass (total LOAD+STORE pixels; needs LOAD_OP_NONE)", "merge passes sharing attachments (hoist intervening pass)" };
+    fprintf(stderr, "  [ls] command buffers %llu, render passes %llu, LOAD attachments %llu (%.1f M px), STORE attachments %llu (%.1f M px)\n", (unsigned long long) g_lsst.cb_n,
             (unsigned long long) g_lsst.passes, (unsigned long long) g_lsst.load_seen, g_lsst.load_all_px / 1e6, (unsigned long long) g_lsst.store_seen, g_lsst.store_all_px / 1e6);
     for (int k = 0; k < LC_N; k++)
         if (k == LC_MERGE)
-            fprintf(stderr, "  [ls] %s：候補 %llu（%.1f MB・1 コマ %.1f MB）\n", nm[k], (unsigned long long) g_lsst.cand_n[k], g_lsst.cand_px[k] / 1048576.0,
+            fprintf(stderr, "  [ls] %s: candidates %llu (%.1f MB, %.1f MB/frame)\n", nm[k], (unsigned long long) g_lsst.cand_n[k], g_lsst.cand_px[k] / 1048576.0,
                     g_lsst.cand_px[k] / 1048576.0 / (g_stat.presents ? (double) g_stat.presents : 1));
         else
-        fprintf(stderr, "  [ls] %s：候補 %llu（%.1f M 画素）・直した %llu（%.1f M 画素）\n", nm[k], (unsigned long long) g_lsst.cand_n[k], g_lsst.cand_px[k] / 1e6,
+        fprintf(stderr, "  [ls] %s: candidates %llu (%.1f M px), rewritten %llu (%.1f M px)\n", nm[k], (unsigned long long) g_lsst.cand_n[k], g_lsst.cand_px[k] / 1e6,
                 (unsigned long long) g_lsst.done_n[k], g_lsst.done_px[k] / 1e6);
-    fprintf(stderr, "  [ls] 最後の書き戻し（そのあとこの command buffer では触らない物）が次に触る command buffer で要らなかったか：要らなかった %llu 個 %.1f MB（うち描く先専用の画像 %llu 個 %.1f MB）・要った %llu 個 %.1f MB（うち描く先専用 %llu 個 %.1f MB）\n",
+    fprintf(stderr, "  [ls] final STOREs (untouched later in same cb) needed by next cb: unneeded %llu (%.1f MB, rt-only %llu / %.1f MB), needed %llu (%.1f MB, rt-only %llu / %.1f MB)\n",
             (unsigned long long) g_lscross.dead_n, g_lscross.dead_b / 1048576.0, (unsigned long long) g_lscross.dead_att_n, g_lscross.dead_att_b / 1048576.0,
             (unsigned long long) g_lscross.live_n, g_lscross.live_b / 1048576.0, (unsigned long long) g_lscross.live_att_n, g_lscross.live_att_b / 1048576.0);
-    fprintf(stderr, "  [ls] まとめ：group %llu 個（pass %llu 個）・直した pass %llu 個 %.1f MB・見送った理由：", (unsigned long long) g_lsst.merge_groups, (unsigned long long) g_lsst.merge_members,
+    fprintf(stderr, "  [ls] merge: %llu groups (%llu passes), rewritten %llu passes %.1f MB, rejected: ", (unsigned long long) g_lsst.merge_groups, (unsigned long long) g_lsst.merge_members,
             (unsigned long long) g_lsst.merge_done, g_lsst.merge_done_b / 1048576.0);
-    for (int k = 0; k < 8; k++) fprintf(stderr, "%s %llu・", LS_MREJ[k], (unsigned long long) g_lsst.mrej[k]);
+    for (int k = 0; k < 8; k++) fprintf(stderr, "%s %llu, ", LS_MREJ[k], (unsigned long long) g_lsst.mrej[k]);
     fprintf(stderr, "\n");
     if (g_lssnap.taken && g_stat.presents > g_lssnap.presents) {
         double n = (double) (g_stat.presents - g_lssnap.presents), MIBv = 1048576.0;
-        fprintf(stderr, "  [ls] 読み込み始め（present %llu）から終わりまでの 1 コマ平均（%.0f コマ）：render pass %.1f 回・LOAD %.1f 個 %.1f MB・STORE %.1f 個 %.1f MB・直して減った LOAD %.1f 個 %.2f MB・STORE %.1f 個 %.2f MB・"
-                        "まとめの見積もり %.1f MB・最後の書き戻しで要らなかった物の見積もり %.2f MB（要った物 %.1f MB）\n",
+        fprintf(stderr, "  [ls] per-frame avg since first load (present %llu, %.0f frames): render passes %.1f, LOAD %.1f (%.1f MB), STORE %.1f (%.1f MB), saved LOAD %.1f (%.2f MB), STORE %.1f (%.2f MB), "
+                        "est. merge %.1f MB, est. unneeded final STORE %.2f MB (needed %.1f MB)\n",
                 (unsigned long long) g_lssnap.presents, n, (g_lsst.passes - g_lssnap.passes) / n, (g_lsst.load_seen - g_lssnap.load_n) / n, (g_lsst.load_all_b - g_lssnap.load_b) / n / MIBv,
                 (g_lsst.store_seen - g_lssnap.store_n) / n, (g_lsst.store_all_b - g_lssnap.store_b) / n / MIBv, (g_lsst.rm_load_n - g_lssnap.rm_load_n) / n,
                 (g_lsst.rm_load_b - g_lssnap.rm_load_b) / n / MIBv, (g_lsst.rm_store_n - g_lssnap.rm_store_n) / n, (g_lsst.rm_store_b - g_lssnap.rm_store_b) / n / MIBv,
                 ((double) g_lsst.cand_px[LC_MERGE] - g_lssnap.merge_b) / n / MIBv, (g_lscross.dead_b - g_lssnap.dead_b) / n / MIBv, (g_lscross.live_b - g_lssnap.live_b) / n / MIBv);
     }
-    fprintf(stderr, "  [ls] 調べて直すのにかかった時間：command buffer %llu 個で合計 %.1f ms（1 個 %.3f ms・1 コマ %.2f ms）\n", (unsigned long long) g_lsst.proc_n, g_lsst.proc_ms, g_lsst.proc_n ? g_lsst.proc_ms / (double) g_lsst.proc_n : 0.0, g_stat.presents ? g_lsst.proc_ms / (double) g_stat.presents : 0.0);
+    fprintf(stderr, "  [ls] analysis+rewrite time: %llu command buffers, total %.1f ms (%.3f ms/cb, %.2f ms/frame)\n", (unsigned long long) g_lsst.proc_n, g_lsst.proc_ms, g_lsst.proc_n ? g_lsst.proc_ms / (double) g_lsst.proc_n : 0.0, g_stat.presents ? g_lsst.proc_ms / (double) g_stat.presents : 0.0);
     {
         double per = g_stat.presents ? (double) g_stat.presents : 1;
-        fprintf(stderr, "  [ls] render pass の差し替え %llu 回・減った LOAD %llu 個 %.1f MB・減った STORE %llu 個 %.1f MB（直す前の合計 LOAD %.1f MB・STORE %.1f MB）\n", (unsigned long long) g_lsst.sw,
+        fprintf(stderr, "  [ls] render pass replacements %llu, saved LOAD %llu (%.1f MB), saved STORE %llu (%.1f MB) (before: LOAD %.1f MB, STORE %.1f MB)\n", (unsigned long long) g_lsst.sw,
                 (unsigned long long) g_lsst.rm_load_n, g_lsst.rm_load_b / 1048576.0, (unsigned long long) g_lsst.rm_store_n, g_lsst.rm_store_b / 1048576.0,
                 g_lsst.load_all_b / 1048576.0, g_lsst.store_all_b / 1048576.0);
-        fprintf(stderr, "  [ls] 1 コマあたり（present %llu 回）：LOAD %.1f MB・STORE %.1f MB・直して減った LOAD %.2f MB・STORE %.2f MB\n", (unsigned long long) g_stat.presents,
+        fprintf(stderr, "  [ls] per frame (%llu presents): LOAD %.1f MB, STORE %.1f MB, saved LOAD %.2f MB, STORE %.2f MB\n", (unsigned long long) g_stat.presents,
                 g_lsst.load_all_b / per / 1048576.0, g_lsst.store_all_b / per / 1048576.0, g_lsst.rm_load_b / per / 1048576.0, g_lsst.rm_store_b / per / 1048576.0);
     }
 }

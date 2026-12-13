@@ -153,7 +153,7 @@ static int vdec_take(struct vdec *d) {
     int planar = name && (!strcmp(name, "yuv420p") || !strcmp(name, "yuvj420p"));
     int semi = name && !strcmp(name, "nv12");
     if ((!planar && !semi) || w <= 0 || h <= 0 || w > 16384 || h > 16384 || !data[0] || !data[1] || (planar && !data[2])) {
-        if (!d->bad_fmt_noted++) VDEC_SAY("H.264 のほどけた絵の形 %s（%d x %d）は使えない", name ? name : "?", w, h);
+        if (!d->bad_fmt_noted++) VDEC_SAY("H.264 decoded pixel format %s (%d x %d) is not supported", name ? name : "?", w, h);
         return 0;
     }
     uint32_t pitch = ((uint32_t) w + 31) & ~31u, rows = (uint32_t) h;
@@ -241,8 +241,8 @@ __attribute__((unused)) static int vdec_available(void) {
         struct vdec d;
         int ok = vdec_open(&d, 0);
         vdec_close(&d);
-        if (ok) VDEC_SAY("H.264 は %s（FFmpeg の libavcodec %u.%u）でほどく", g_av.path, g_av.version >> 16, (g_av.version >> 8) & 255);
-        else VDEC_SAY("この PC には H.264 をほどく libavcodec（FFmpeg）が無いので、窓の絵は JPEG で受け取る");
+        if (ok) VDEC_SAY("decoding H.264 with %s (FFmpeg libavcodec %u.%u)", g_av.path, g_av.version >> 16, (g_av.version >> 8) & 255);
+        else VDEC_SAY("no libavcodec (FFmpeg) for H.264 decoding on this PC; falling back to JPEG frames");
         v = ok;
     }
     return v > 0;

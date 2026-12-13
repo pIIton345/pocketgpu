@@ -171,6 +171,38 @@ hint_v4l2() {
 out "$(M 'iPhone をマイクとカメラとして使います' 'Use the iPhone as a microphone and a camera')"
 out "$(M 'iPhone の GPU は使いません。管理者権限は必要ありません。' 'The iPhone GPU is not used. No administrator rights are needed.')"
 [ -f "$KIT/start-android-mic-camera.sh" ] && out "$(M 'Android のスマホを使う場合は、この台本ではなく ./start-android-mic-camera.sh を実行してください。' 'To use an Android phone, run ./start-android-mic-camera.sh instead of this script.')"
+KIT_PLATFORM=
+if [ -r "$KIT/tools/kit.ini" ]; then
+    while IFS='=' read -r k v; do
+        v=${v%$'\r'}
+        case "$k" in platform) KIT_PLATFORM=$v ;; esac
+    done < "$KIT/tools/kit.ini"
+fi
+KIT_ARCH=
+case "$KIT_PLATFORM" in
+linux-*) KIT_ARCH=${KIT_PLATFORM#linux-} ;;
+esac
+if [ -z "$KIT_ARCH" ]; then
+    if [ -r "$KIT/lib/aarch64/iphone_icd.aarch64.json" ] || [ -f "$KIT/lib/aarch64/libiphone_icd.so" ]; then
+        KIT_ARCH=aarch64
+    else
+        KIT_ARCH=x86_64
+    fi
+fi
+[ -n "$KIT_PLATFORM" ] || KIT_PLATFORM="linux-$KIT_ARCH"
+ARCH=$(uname -m)
+if [ "$ARCH" != "$KIT_ARCH" ]; then
+    case "$ARCH" in
+    x86_64 | aarch64)
+        ng "$(M "このキットは $KIT_ARCH の PC 用です。この PC は $ARCH です。linux-$ARCH 版のキットをダウンロードしてください。" "This kit is for $KIT_ARCH PCs. This PC is $ARCH. Download the linux-$ARCH kit.")"
+        ;;
+    *)
+        ng "$(M "このキットは $KIT_ARCH の PC 用です。この PC は $ARCH です。対応しているのは linux-x86_64 と linux-aarch64 です。" "This kit is for $KIT_ARCH PCs. This PC is $ARCH. Supported Linux kits are linux-x86_64 and linux-aarch64.")"
+        ;;
+    esac
+    stop_here
+fi
+LOG+=("      family=$FAMILY kit=$KIT_PLATFORM")
 if [ "$WANT_CAMERA" = 0 ] && [ "$WANT_MIC" = 0 ] && [ "$SPEAKER" = 0 ]; then
     ng "$(M 'カメラもマイクもスピーカーも使わない設定になっています。' 'Camera, microphone, and speaker are all turned off.')"
     finish 2

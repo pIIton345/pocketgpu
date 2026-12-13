@@ -469,7 +469,7 @@ static int cmd_loader(void) {
 
 static int cmd_vklist(void) {
     void *h = open_vulkan();
-    if (!h) { printf("libvulkan.so.1 が無い\n"); return 1; }
+    if (!h) { printf("libvulkan.so.1 not found\n"); return 1; }
     PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr) dlsym(h, "vkGetInstanceProcAddr");
     PFN_vkCreateInstance create = (PFN_vkCreateInstance) gipa(NULL, "vkCreateInstance");
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "pgpu-probe", .apiVersion = VK_API_VERSION_1_2 };
@@ -601,7 +601,7 @@ static void broker_serve(int c, const uint8_t key[16], int quiet) {
     if (!pgb_serve_auth(c, key, &op)) {
         // 別の利用者・合言葉を知らない・古い版のドライバ。口は渡さない
         pgb_reply(c, 'A', -1);
-        if (!quiet) fprintf(stderr, "[pgpu-probe] pid %d（uid %u）の頼みを断った（別の利用者か、合言葉が違う）\n", (int) cr.pid, (unsigned) cr.uid);
+        if (!quiet) fprintf(stderr, "[pgpu-probe] refused request from pid %d (uid %u): different user or wrong token\n", (int) cr.pid, (unsigned) cr.uid);
         close(c);
         return;
     }
@@ -613,7 +613,7 @@ static void broker_serve(int c, const uint8_t key[16], int quiet) {
     char where[320];
     int fd = mux_open(where, sizeof where, 0);
     pgb_reply(c, fd >= 0 ? 'K' : 'E', fd);
-    if (!quiet) fprintf(stderr, "[pgpu-probe] pid %d に %s\n", (int) cr.pid, fd >= 0 ? "usbmuxd の口を渡した" : "usbmuxd につながらないと返した");
+    if (!quiet) fprintf(stderr, "[pgpu-probe] pid %d: %s\n", (int) cr.pid, fd >= 0 ? "passed usbmuxd socket" : "reported usbmuxd connect failed");
     if (fd >= 0) close(fd); // 渡した側の写しは閉じる（もらった側の口は残る）
     close(c);
 }
@@ -676,7 +676,7 @@ static int cmd_broker_check(void) {
 }
 
 static int usage(void) {
-    fprintf(stderr, "使い方：pgpu-probe mux|devices|pair <番号>|port <番号> <port>|hello <番号> [proto] [ms] [port]|bw <番号> [MB]|loader|vklist|ww|usb|broker [--quiet]|broker-check\n");
+    fprintf(stderr, "Usage: pgpu-probe mux|devices|pair <id>|port <id> <port>|hello <id> [proto] [ms] [port]|bw <id> [MB]|loader|vklist|ww|usb|broker [--quiet]|broker-check\n");
     return 2;
 }
 

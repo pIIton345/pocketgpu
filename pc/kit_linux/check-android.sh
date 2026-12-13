@@ -35,15 +35,11 @@ out "$(M 'Android のスマホの GPU を使うために必要な項目を、順
 
 # ==== 1. この PC ====
 step 1 "$(M 'この PC' 'This PC')"
-ARCH=$(uname -m)
 KREL=$(uname -r)
-if [ "$ARCH" != x86_64 ]; then
-    ng "$(M "このキットは x86_64 の PC 用です。この PC は $ARCH です。" "This kit is for x86_64 PCs. This PC is $ARCH.")"
-    stop_here
-fi
+check_kit_arch
 GLIBC=$(getconf GNU_LIBC_VERSION 2> /dev/null | awk '{print $2}')
-ok "$(M "${OS_NAME:-Linux}・カーネル $KREL・glibc ${GLIBC:-?}・x86_64" "${OS_NAME:-Linux}, kernel $KREL, glibc ${GLIBC:-?}, x86_64")"
-LOG+=("      family=$FAMILY")
+ok "$(M "${OS_NAME:-Linux}・カーネル $KREL・glibc ${GLIBC:-?}・$ARCH" "${OS_NAME:-Linux}, kernel $KREL, glibc ${GLIBC:-?}, $ARCH")"
+LOG+=("      family=$FAMILY kit=$KIT_PLATFORM")
 for f in "$PROBE" "$RUN" "$KIT/run-on-iphone-gpu.sh"; do [ -x "$f" ] || chmod +x "$f" 2> /dev/null; done
 "$PROBE" usb > /dev/null 2>&1
 if [ $? -ge 126 ]; then

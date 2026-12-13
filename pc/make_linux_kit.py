@@ -48,10 +48,14 @@ TARGET32 = 'x86-linux-gnu.2.31'
 MEDIA_SRC = os.environ.get('PGKIT_MEDIA_SRC') or next(
     (p for p in (os.path.join(HERE, 'linux_media'), os.path.join(HERE, 'pc')) if os.path.exists(os.path.join(p, 'webcam_rx_linux.c'))), '')
 GLIBC_MAX = (2, 31)
-NEEDED_OK = {'libc.so.6', 'libpthread.so.0', 'libdl.so.2', 'libm.so.6', 'ld-linux-x86-64.so.2', 'ld-linux.so.2', 'librt.so.1'}
+NEEDED_OK = {'libc.so.6', 'libpthread.so.0', 'libdl.so.2', 'libm.so.6', 'ld-linux-x86-64.so.2', 'ld-linux-aarch64.so.1', 'ld-linux.so.2', 'librt.so.1'}
 PLACE = b'PGKIT-MARK:' + b'#' * 32
 JSON_NAME = 'iphone_icd.x86_64.json'  # VK_LOADER_DRIVERS_SELECT=*iphone_icd* に当たる名前（Windows と同じ）
 JSON32_NAME = 'iphone_icd.i386.json'
+ARCH_CFG = {
+    'x86_64': {'target': TARGET, 'mcpu': ['-mcpu=baseline'], 'json': JSON_NAME, 'machine': 62},
+    'aarch64': {'target': 'aarch64-linux-gnu.2.31', 'mcpu': [], 'json': 'iphone_icd.aarch64.json', 'machine': 183},
+}
 
 ICD_JSON = {
     'file_format_version': '1.0.1',
@@ -81,7 +85,7 @@ def sha256(path):
 def elf_needs(path):
     d = open(path, 'rb').read()
     if d[:4] != b'\x7fELF' or d[4] not in (1, 2):
-        raise SystemExit(f'{path} は ELF ではない')
+        raise SystemExit(f'{path} is not an ELF binary')
     b64 = d[4] == 2
     if b64:
         shoff, = struct.unpack_from('<Q', d, 0x28)
@@ -122,33 +126,40 @@ def elf_needs(path):
     return needed, versions
 
 
-def check_elf(path):
+def check_elf(path, expected_machine=None):
+    d = open(path, 'rb').read(20)
+    if d[:4] != b'\x7fELF' or d[4] not in (1, 2):
+        raise SystemExit(f'{path} is not an ELF binary')
+    e_machine, = struct.unpack_from('<H', d, 0x12)
+    if expected_machine is not None and e_machine != expected_machine:
+        raise SystemExit(f'{os.path.basename(path)} has ELF e_machine={e_machine} (expected {expected_machine})')
     needed, versions = elf_needs(path)
     bad = [n for n in needed if n not in NEEDED_OK]
     if bad:
-        raise SystemExit(f'{os.path.basename(path)} が libc の仲間以外を要る：{bad}（X・JPEG・Vulkan・FFmpeg・PipeWire は dlopen にする）')
+        raise SystemExit(f'{os.path.basename(path)} requires non-libc libraries: {bad} (X/JPEG/Vulkan/FFmpeg/PipeWire must be dlopen\'d)')
     gl = sorted((tuple(int(x) for x in v[6:].split('.')) for v in versions if v.startswith('GLIBC_')), reverse=True)
     if gl and gl[0] > GLIBC_MAX:
-        raise SystemExit(f'{os.path.basename(path)} が glibc {".".join(map(str, gl[0]))} を要る（{".".join(map(str, GLIBC_MAX))} 以下にする）')
+        raise SystemExit(f'{os.path.basename(path)} requires glibc {".".join(map(str, gl[0]))} (must be <= {".".join(map(str, GLIBC_MAX))})')
     return needed, '.'.join(map(str, gl[0])) if gl else '-'
 
 
-def build(out, with32=True, media=True):
+def build(out, with32=True, media=True, arch='x86_64'):
     if not VK_SRC:
-        raise SystemExit('app\\vk が見つからない。PGKIT_VK_SRC で決める')
+        raise SystemExit('app\\vk not found. Set PGKIT_VK_SRC')
     if not VK_HEADERS:
-        raise SystemExit('Vulkan のヘッダが見つからない。VK_HEADERS で決める')
+        raise SystemExit('Vulkan headers not found. Set VK_HEADERS')
     if not (os.path.exists(ZIG) or shutil.which(ZIG)):
-        raise SystemExit(f'zig が見つからない（{ZIG}）。ZIG で決める')
+        raise SystemExit(f'zig not found ({ZIG}). Set ZIG')
     os.makedirs(out, exist_ok=True)
-    # -g0 -s：デバッグ情報を入れない（組んだ PC のパスや利用者の名前が入るため）。-mcpu=baseline：古い x86_64 でも動く
-    cc = [ZIG, 'cc', '-target', TARGET, '-mcpu=baseline', '-O2', '-g0', '-s', '-Wall', '-Wextra', '-Wno-unused-parameter', '-I' + VK_HEADERS]
+    cfg = ARCH_CFG[arch]
+    # -g0 -s：デバッグ情報を入れない（組んだ PC のパスや利用者の名前が入るため）。-mcpu=baseline：古い x86_64 でも動く（x86_64 のみ）
+    cc = [ZIG, 'cc', '-target', cfg['target'], *cfg['mcpu'], '-O2', '-g0', '-s', '-Wall', '-Wextra', '-Wno-unused-parameter', '-I' + VK_HEADERS]
     jobs = [
         (cc + ['-fPIC', '-shared', '-fvisibility=hidden', '-rdynamic', os.path.join('icd', 'icd.c'),
                '-o', os.path.join(out, 'libiphone_icd.so'), '-lpthread', '-ldl'], 'libiphone_icd.so'),
         (cc + [os.path.join('tools', 'pgpu_probe.c'), '-o', os.path.join(out, 'pgpu-probe'), '-ldl'], 'pgpu-probe'),
     ]
-    if with32:
+    if with32 and arch == 'x86_64':
         # 32 ビットのゲーム用（i386）。out/i386/libiphone_icd.so
         os.makedirs(os.path.join(out, 'i386'), exist_ok=True)
         cc32 = [c if c != TARGET else TARGET32 for c in cc]
@@ -156,29 +167,29 @@ def build(out, with32=True, media=True):
                              '-o', os.path.join(out, 'i386', 'libiphone_icd.so'), '-lpthread', '-ldl'], 'i386/libiphone_icd.so'))
     if media:
         if not MEDIA_SRC:
-            raise SystemExit('webcam_rx_linux.c が見つからない。PGKIT_MEDIA_SRC で決めるか --no-media')
+            raise SystemExit('webcam_rx_linux.c not found. Set PGKIT_MEDIA_SRC or pass --no-media')
         inc = ['-I' + os.path.join(VK_SRC, 'icd'), '-I' + os.path.join(VK_SRC, 'remote')]
         for src, name in (('webcam_rx_linux.c', 'webcam_rx'), ('ipaudio_linux.c', 'ipaudio')):
             jobs.append((cc + inc + [os.path.join(MEDIA_SRC, src), '-o', os.path.join(out, name), '-lpthread', '-ldl', '-lm'], name))
     for cmd, name in jobs:
-        print(f'組む：{name}', flush=True)
+        print(f'Building: {name}', flush=True)
         r = subprocess.run(cmd, cwd=VK_SRC, capture_output=True, text=True, encoding='utf-8', errors='replace')
         errs = [l for l in (r.stdout + r.stderr).splitlines() if 'error' in l]
         if r.returncode != 0:
-            raise SystemExit(f'{name} を組めない：\n' + '\n'.join(errs[:20] or (r.stdout + r.stderr).splitlines()[-20:]))
+            raise SystemExit(f'Failed to build {name}:\n' + '\n'.join(errs[:20] or (r.stdout + r.stderr).splitlines()[-20:]))
 
 
 def stamp(src, dst, mark):
     data = open(src, 'rb').read()
     if data.count(PLACE) != 1:
-        raise SystemExit(f'{src} の印の場所が 1 つではない（{data.count(PLACE)} 個）。組み直す')
+        raise SystemExit(f'{src} has {data.count(PLACE)} mark placeholder(s) (expected 1). Rebuild it')
     open(dst, 'wb').write(data if mark is None else data.replace(PLACE, b'PGKIT-MARK:' + mark))
 
 
 def proto_version():
     m = re.search(r'#define VR_PROTO_VERSION (\d+)', open(os.path.join(VK_SRC, 'remote', 'proto.h'), encoding='utf-8').read())
     if not m:
-        raise SystemExit('proto.h に VR_PROTO_VERSION が無い')
+        raise SystemExit('VR_PROTO_VERSION not found in proto.h')
     return int(m.group(1))
 
 
@@ -199,12 +210,12 @@ def mark_ipa(src, dst, mark):
             if m:
                 app = m.group(1)
         if not app:
-            raise SystemExit(f'{os.path.basename(src)} の中に .app が見つからない')
+            raise SystemExit(f'.app not found inside {os.path.basename(src)}')
         zo.writestr(app + 'PGKitMark.txt', mark.decode())
 
 
-def third_party_text():
-    parts = [THIRD_PARTY_HEAD]
+def third_party_text(arch='x86_64'):
+    parts = [THIRD_PARTY_HEAD.replace('lib/x86_64/libiphone_icd.so', f'lib/{arch}/libiphone_icd.so')]
     for name, rel in (('LZ4', ('lz4', 'LICENSE')), ('bcdec', ('bcdec', 'LICENSE')), ('stb_image', ('stb', 'README.txt'))):
         p = os.path.join(VK_SRC, 'third_party', *rel)
         if os.path.exists(p):
@@ -251,26 +262,31 @@ def lf_copy(src, dst, mode_text=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('who', nargs='?', default='', help='渡す人の名前（Discord の名前など・英数字）。--template のときは要らない')
-    ap.add_argument('--discord-id', default='', help='Discord の bot から作るときの、その人の番号。同じ番号には 2 つめを作らない')
-    ap.add_argument('--template', metavar='DIR', help='印を入れないひな形をこのフォルダに作る（試験用）。IPA・tar.gz・台帳は作らない')
-    ap.add_argument('--no-build', action='store_true', help='組まずに PGKIT_LINUX_BUILD にある物を使う')
-    ap.add_argument('--no-ipa', action='store_true', help='iPhone のアプリ（IPA）を入れない（試験用）')
-    ap.add_argument('--no-32', action='store_true', help='32 ビットのゲーム用のドライバ（lib/i386）を入れない')
-    ap.add_argument('--no-media', action='store_true', help='カメラとマイクの道具（webcam_rx・ipaudio・start-mic-camera.sh）を入れない')
-    ap.add_argument('--no-android', action='store_true', help='Android の物（受け手・アプリ・start-android*.sh など）を入れない')
-    ap.add_argument('--with-x86_64', action='store_true', help='Android の受け手の x86_64 版（エミュレーター用）も android/ に入れる')
+    ap.add_argument('who', nargs='?', default='', help='Recipient name (e.g. Discord username, alphanumeric). Not needed with --template')
+    ap.add_argument('--arch', choices=('x86_64', 'aarch64'), default='x86_64', help='Target Linux CPU architecture (default: x86_64)')
+    ap.add_argument('--discord-id', default='', help='Recipient Discord ID when built via bot; prevents issuing a duplicate kit')
+    ap.add_argument('--template', metavar='DIR', help='Create an unmarked template kit in DIR (for testing; skips IPA and ledger)')
+    ap.add_argument('--no-build', action='store_true', help='Reuse existing binaries in PGKIT_LINUX_BUILD without rebuilding')
+    ap.add_argument('--no-ipa', action='store_true', help='Omit the iPhone app (IPA) (for testing)')
+    ap.add_argument('--no-32', action='store_true', help='Omit the 32-bit game driver (lib/i386)')
+    ap.add_argument('--no-media', action='store_true', help='Omit camera and mic tools (webcam_rx, ipaudio, start-mic-camera.sh)')
+    ap.add_argument('--no-android', action='store_true', help='Omit Android files (receiver, APK, start-android*.sh, etc.)')
+    ap.add_argument('--with-x86_64', action='store_true', help='Also include the x86_64 Android receiver (for emulators) in android/')
     a = ap.parse_args()
+    cfg = ARCH_CFG[a.arch]
+    if a.arch != 'x86_64':
+        a.no_32 = True
+    build_dir = BUILD if a.arch == 'x86_64' else os.path.join(BUILD, a.arch)
     ledger = os.path.join(OUT, 'ledger_linux.csv')
     if a.template:
         a.no_ipa = True
         mark = None
         kit = os.path.abspath(a.template)
         if os.path.exists(kit) and os.listdir(kit):
-            raise SystemExit(f'{kit} が空ではない。ひな形は空のフォルダに作る')
+            raise SystemExit(f'{kit} is not empty. Create the template in an empty directory')
     else:
         if not a.who:
-            raise SystemExit('渡す人の名前が要る。ひな形を作るなら --template フォルダ')
+            raise SystemExit('Recipient name is required (or use --template DIR)')
         if a.discord_id and os.path.exists(ledger):
             with open(ledger, encoding='utf-8') as f:
                 if any(row and row[-1] == a.discord_id for row in csv.reader(f)):
@@ -279,40 +295,47 @@ def main():
         who = re.sub(r'[^A-Za-z0-9_-]', '_', a.who)[:15]
         mark = (who.ljust(15, '_') + '-' + secrets.token_hex(8)).encode()
         assert len(mark) == 32
-        kit = os.path.join(OUT, f'PocketGPU-linux-{who}' + (f'-{a.discord_id[-6:]}' if a.discord_id else ''))
+        prefix = 'PocketGPU-linux' if a.arch == 'x86_64' else f'PocketGPU-linux-{a.arch}'
+        kit = os.path.join(OUT, f'{prefix}-{who}' + (f'-{a.discord_id[-6:]}' if a.discord_id else ''))
         if os.path.exists(kit) or os.path.exists(kit + '.tar.gz'):
-            raise SystemExit(f'{kit} はもうある。同じ人に作り直すなら、先にそのフォルダと tar.gz を片づける')
+            raise SystemExit(f'{kit} already exists. Remove the existing folder and tar.gz before rebuilding for the same recipient')
     if not os.path.isdir(KIT_SRC):
-        raise SystemExit(f'{KIT_SRC} が無い')
+        raise SystemExit(f'{KIT_SRC} not found')
     src_ipa = None
     if not a.no_ipa:
         try:
             src_ipa = newest_ipa()
         except (OSError, ValueError):
-            raise SystemExit(f'{IPA_DIR} に RpcServer-*.ipa が無い。入れないなら --no-ipa')
+            raise SystemExit(f'No RpcServer-*.ipa found in {IPA_DIR}. Pass --no-ipa to omit it')
 
     android_srv = os.path.join(ANDROID_DIR, 'server_aarch64')
     if not a.no_android:
         for p in [android_srv, ANDROID_APK] + ([os.path.join(ANDROID_DIR, 'server_x86_64')] if a.with_x86_64 else []):
             if not os.path.exists(p):
-                raise SystemExit(f'{p} が無い。置き場は PGKIT_ANDROID_DIR・PGKIT_ANDROID_APK で決める。Android の物を入れないなら --no-android')
+                raise SystemExit(f'{p} not found. Set PGKIT_ANDROID_DIR / PGKIT_ANDROID_APK, or pass --no-android to omit Android files')
 
     if not a.no_build:
-        build(BUILD, not a.no_32, not a.no_media)
-    so, probe = os.path.join(BUILD, 'libiphone_icd.so'), os.path.join(BUILD, 'pgpu-probe')
-    so32 = os.path.join(BUILD, 'i386', 'libiphone_icd.so')
-    media = [os.path.join(BUILD, n) for n in ('webcam_rx', 'ipaudio')]
-    for p in [so, probe] + ([] if a.no_32 else [so32]) + ([] if a.no_media else media):
+        build(build_dir, not a.no_32, not a.no_media, arch=a.arch)
+    so, probe = os.path.join(build_dir, 'libiphone_icd.so'), os.path.join(build_dir, 'pgpu-probe')
+    so32 = os.path.join(build_dir, 'i386', 'libiphone_icd.so')
+    media = [os.path.join(build_dir, n) for n in ('webcam_rx', 'ipaudio')]
+    check_list = [(so, cfg['machine']), (probe, cfg['machine'])]
+    if not a.no_32:
+        check_list.append((so32, 3))
+    if not a.no_media:
+        check_list.extend((m, cfg['machine']) for m in media)
+    for p, mach in check_list:
         if not os.path.exists(p):
-            raise SystemExit(f'{p} が無い。--no-build を外して組む')
-        needed, gl = check_elf(p)
-        print(f'{os.path.basename(p)}：要るライブラリ {", ".join(needed)}・glibc {gl} まで', flush=True)
+            raise SystemExit(f'{p} not found. Remove --no-build to build it')
+        needed, gl = check_elf(p, expected_machine=mach)
+        print(f'{os.path.basename(p)}: needs {", ".join(needed)}, max glibc {gl}', flush=True)
 
-    os.makedirs(os.path.join(kit, 'lib', 'x86_64'), exist_ok=True)
+    lib_dir = os.path.join(kit, 'lib', a.arch)
+    os.makedirs(lib_dir, exist_ok=True)
     os.makedirs(os.path.join(kit, 'bin'), exist_ok=True)
     os.makedirs(os.path.join(kit, 'tools'), exist_ok=True)
-    stamp(so, os.path.join(kit, 'lib', 'x86_64', 'libiphone_icd.so'), mark)
-    with open(os.path.join(kit, 'lib', 'x86_64', JSON_NAME), 'w', encoding='ascii', newline='\n') as f:
+    stamp(so, os.path.join(lib_dir, 'libiphone_icd.so'), mark)
+    with open(os.path.join(lib_dir, cfg['json']), 'w', encoding='ascii', newline='\n') as f:
         json.dump(ICD_JSON, f, indent=4)
         f.write('\n')
     shutil.copyfile(probe, os.path.join(kit, 'bin', 'pgpu-probe'))
@@ -341,14 +364,19 @@ def main():
             names.append('start-android-mic-camera.sh')
     for n in names:
         lf_copy(os.path.join(KIT_SRC, n), os.path.join(kit, n))
+    rp = os.path.join(kit, 'README.txt')
+    t = open(rp, encoding='utf-8').read()
+    t = t.replace('@@SHARE_EN@@', '' if a.template else 'Please do not share this kit with anyone else.\nEach kit is marked for one person.\n')
+    t = t.replace('@@SHARE_JA@@', '' if a.template else 'このキットは、他の人に渡さないでください。1 人ずつ識別用の印が含まれています。')
+    open(rp, 'w', encoding='utf-8', newline='\n').write(t)
     try:
         app_ver = re.match(r'RpcServer-(.+)\.ipa$', os.path.basename(src_ipa or newest_ipa())).group(1)
     except (OSError, ValueError, AttributeError):
         app_ver = ''
     with open(os.path.join(kit, 'tools', 'kit.ini'), 'w', encoding='ascii', newline='\n') as f:
-        f.write(f'proto={proto_version()}\napp={app_ver}\nplatform=linux-x86_64\n')
+        f.write(f'proto={proto_version()}\napp={app_ver}\nplatform=linux-{a.arch}\n')
     with open(os.path.join(kit, 'THIRD-PARTY.txt'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write(third_party_text())
+        f.write(third_party_text(a.arch))
     dst_ipa = None
     if src_ipa:
         dst_ipa = os.path.join(kit, os.path.basename(src_ipa))
@@ -370,7 +398,7 @@ def main():
         if new:
             w.writerow(['日時', '渡す人', '印', 'libiphone_icd.so', 'IPA', 'IPA の元', 'tar.gz', 'Discord の番号'])
         w.writerow([datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), a.who, mark.decode(),
-                    sha256(os.path.join(kit, 'lib', 'x86_64', 'libiphone_icd.so')),
+                    sha256(os.path.join(lib_dir, 'libiphone_icd.so')),
                     sha256(dst_ipa) if dst_ipa else '', os.path.basename(src_ipa) if src_ipa else '', sha256(tpath), a.discord_id])
     shutil.rmtree(kit)  # 配るのは tar.gz。中身のフォルダは残さない
     print(f'ZIP={tpath}')  # Windows の make_kit.py と同じ鍵の名前（bot が読む）。中身は tar.gz

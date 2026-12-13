@@ -76,16 +76,15 @@ static void qos_hi(void) {
 
 // 記録の言語。環境変数 PGPU_LANG=en|ja で決める（無ければ日本語）。英語のときは JE(日本語, English) が English を返す。
 // iPhone は環境変数が使えないので、アプリから vkr_set_lang("en") で渡せる
-static int g_lang_en = -1;
-static int lang_en(void) {
-    if (g_lang_en < 0) {
-        const char *e = getenv("PGPU_LANG");
-        g_lang_en = e && (e[0] == 'e' || e[0] == 'E') ? 1 : 0;
-    }
-    return g_lang_en;
-}
-void vkr_set_lang(const char *lang) { g_lang_en = lang && (lang[0] == 'e' || lang[0] == 'E') ? 1 : 0; }
-#define JE(ja, en) (lang_en() ? (en) : (ja))
+#ifdef __GNUC__
+#define VKR_MAYBE_UNUSED __attribute__((unused))
+#else
+#define VKR_MAYBE_UNUSED
+#endif
+static int VKR_MAYBE_UNUSED g_lang_en = 1;
+static int VKR_MAYBE_UNUSED lang_en(void) { return 1; }
+void vkr_set_lang(const char *lang) { (void) lang; }
+#define JE(ja, en) (en)
 
 // 記録。iPhone ではアプリの中の printf が見えないので os_log に出す（PC から USB で読める）
 static void vlog(const char *fmt, ...) {
@@ -113,24 +112,24 @@ static void vlog(const char *fmt, ...) {
 }
 
 // 口（bind・listen）を開けなかった理由。errno の名前と短い説明を日英で書く（Windows は WSA の番号を同じ名前にする）
-typedef struct { int code; const char *name, *ja, *en; } sock_err_ent;
+typedef struct { int code; const char *name, *en; } sock_err_ent;
 #ifdef _WIN32
 #define SE_C(w, p) (w)
 #else
 #define SE_C(w, p) (p)
 #endif
 static const sock_err_ent k_sock_errs[] = {
-    { SE_C(WSAEADDRINUSE, EADDRINUSE), "EADDRINUSE", "この口は別のプログラムが使っている", "the port is already in use by another program" },
-    { SE_C(WSAEACCES, EACCES), "EACCES", "この口を使う許可が無い", "no permission to use this port" },
-    { SE_C(WSAEADDRNOTAVAIL, EADDRNOTAVAIL), "EADDRNOTAVAIL", "このアドレスはこの端末に無い", "this address does not exist on this device" },
-    { SE_C(WSAEINVAL, EINVAL), "EINVAL", "アドレスか口の状態が正しくない", "invalid address or socket state" },
-    { SE_C(WSAEMFILE, EMFILE), "EMFILE", "開いているファイルが多すぎる", "too many open files" },
-    { SE_C(WSAENOBUFS, ENOBUFS), "ENOBUFS", "メモリが足りない", "out of buffer space" },
-    { SE_C(WSAENETDOWN, ENETDOWN), "ENETDOWN", "ネットワークが使えない", "the network is down" },
-    { SE_C(WSAEAFNOSUPPORT, EAFNOSUPPORT), "EAFNOSUPPORT", "この種類のアドレスは使えない", "address family not supported" },
+    { SE_C(WSAEADDRINUSE, EADDRINUSE), "EADDRINUSE", "the port is already in use by another program" },
+    { SE_C(WSAEACCES, EACCES), "EACCES", "no permission to use this port" },
+    { SE_C(WSAEADDRNOTAVAIL, EADDRNOTAVAIL), "EADDRNOTAVAIL", "this address does not exist on this device" },
+    { SE_C(WSAEINVAL, EINVAL), "EINVAL", "invalid address or socket state" },
+    { SE_C(WSAEMFILE, EMFILE), "EMFILE", "too many open files" },
+    { SE_C(WSAENOBUFS, ENOBUFS), "ENOBUFS", "out of buffer space" },
+    { SE_C(WSAENETDOWN, ENETDOWN), "ENETDOWN", "the network is down" },
+    { SE_C(WSAEAFNOSUPPORT, EAFNOSUPPORT), "EAFNOSUPPORT", "address family not supported" },
 #ifndef _WIN32
-    { EPERM, "EPERM", "許されていない操作", "operation not permitted" },
-    { ENOMEM, "ENOMEM", "メモリが足りない", "out of memory" },
+    { EPERM, "EPERM", "operation not permitted" },
+    { ENOMEM, "ENOMEM", "out of memory" },
 #endif
 };
 #define SOCK_EINVAL SE_C(WSAEINVAL, EINVAL)
@@ -144,7 +143,7 @@ static int sock_errno(void) {
 static void sock_err_text(int e, char *buf, size_t n) {
     for (size_t i = 0; i < sizeof k_sock_errs / sizeof k_sock_errs[0]; i++)
         if (k_sock_errs[i].code == e) {
-            snprintf(buf, n, JE("%s（%s）", "%s (%s)"), k_sock_errs[i].name, JE(k_sock_errs[i].ja, k_sock_errs[i].en));
+            snprintf(buf, n, "%s (%s)", k_sock_errs[i].name, k_sock_errs[i].en);
             return;
         }
     snprintf(buf, n, "errno %d", e);
@@ -159,7 +158,7 @@ static const char *pc_err_text(const char *e) {
         { "メモリが足りない", "out of memory" },
         { "流れが壊れている", "the data stream is broken" },
     };
-    if (lang_en() && e)
+    if (e)
         for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
             if (!strcmp(e, k[i][0])) return k[i][1];
     return e;
@@ -301,7 +300,7 @@ static void alias_mem_props(VkPhysicalDeviceMemoryProperties *m) {
             g_alias_mem = (int) m->memoryTypeCount;
             m->memoryTypes[m->memoryTypeCount].heapIndex = m->memoryTypes[i].heapIndex;
             m->memoryTypes[m->memoryTypeCount++].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-            vlog(JE("試験用：メモリの種類 %u（GPU の手元だけ・中身は %u 番）を足した（VKR_ADD_LOCAL_MEM）", "Test: added memory type %u (GPU-local only, backed by type %u) (VKR_ADD_LOCAL_MEM)"), (unsigned) g_alias_mem, (unsigned) i);
+            vlog("Test: added memory type %u (GPU-local only, backed by type %u) (VKR_ADD_LOCAL_MEM)", (unsigned) g_alias_mem, (unsigned) i);
             return;
         }
 }
@@ -733,7 +732,7 @@ static void detect_caps(const VkExtensionProperties *ep, uint32_t ne, uint32_t a
         VkPhysicalDeviceRayQueryFeaturesKHR frq = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, .pNext = &fas };
         VkPhysicalDeviceFeatures2 rf2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &frq };
         vkGetPhysicalDeviceFeatures2(g_pd, &rf2);
-        vlog(JE("レイトレーシングの機能：accelerationStructure %u・rayQuery %u", "Ray tracing features: accelerationStructure %u, rayQuery %u"), (unsigned) fas.accelerationStructure, (unsigned) frq.rayQuery);
+        vlog("Ray tracing features: accelerationStructure %u, rayQuery %u", (unsigned) fas.accelerationStructure, (unsigned) frq.rayQuery);
         if (fas.accelerationStructure && frq.rayQuery) {
 #define LOAD_RT(n) n = (PFN_##n) gipa(g_inst, #n);
             VKFUNCS_RT(LOAD_RT)
@@ -751,7 +750,7 @@ static void detect_caps(const VkExtensionProperties *ep, uint32_t ne, uint32_t a
         VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &r2 };
         vkGetPhysicalDeviceFeatures2(g_pd, &f2);
         g_nulldesc_gpu = r2.nullDescriptor == VK_TRUE && (!like_ios() || hang_env("VKR_HANG_NULLDESC"));
-        if (like_ios() && g_nulldesc_gpu) vlog(JE("ffhang：iPhone のふりだが本物の空の descriptor を使う（VKR_HANG_NULLDESC）", "ffhang: pretending to be an iPhone but using a real null descriptor (VKR_HANG_NULLDESC)"));
+        if (like_ios() && g_nulldesc_gpu) vlog("ffhang: pretending to be an iPhone but using a real null descriptor (VKR_HANG_NULLDESC)");
     }
     caps |= VR_CAP_NULL_DESC;
     caps |= VR_CAP_PROGRESS; // 終わった submit の番号を、GPU を待たずに答える
@@ -764,20 +763,20 @@ static void detect_caps(const VkExtensionProperties *ep, uint32_t ne, uint32_t a
     const char *mask = getenv("VKR_CAPS");
     if (mask && *mask) caps &= (uint32_t) strtoul(mask, NULL, 0);
     g_caps = caps;
-    vlog(JE("できること（caps）0x%x：1.3 %s・dynamic rendering %s・sync2 %s・render pass 2 %s・extended dynamic state %s・query %s", "Capabilities (caps) 0x%x: 1.3 %s, dynamic rendering %s, sync2 %s, render pass 2 %s, extended dynamic state %s, query %s"),
+    vlog("Capabilities (caps) 0x%x: 1.3 %s, dynamic rendering %s, sync2 %s, render pass 2 %s, extended dynamic state %s, query %s",
          caps, caps & VR_CAP_VK13 ? "○" : "×", caps & VR_CAP_DYNAMIC_RENDERING ? "○" : "×", caps & VR_CAP_SYNC2 ? "○" : "×",
          caps & VR_CAP_RENDER_PASS2 ? "○" : "×", caps & VR_CAP_EXT_DYNAMIC_STATE ? "○" : "×", caps & VR_CAP_QUERY ? "○" : "×");
     // 名乗れないときに原因を追えるように、GPU の拡張のあり無しも出す。iPhone の MoltenVK は、PR #2771 で組んだ物で
     // MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING=1 のときだけ持つ（アプリの設定「レイトレーシングを試す」）
     {
         const char *mrt = getenv("MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING");
-        vlog(JE("レイトレーシングの拡張：acceleration_structure %s・ray_query %s・deferred_host_operations %s・ray_tracing_pipeline %s・MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING=%s", "Ray tracing extensions: acceleration_structure %s, ray_query %s, deferred_host_operations %s, ray_tracing_pipeline %s, MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING=%s"),
+        vlog("Ray tracing extensions: acceleration_structure %s, ray_query %s, deferred_host_operations %s, ray_tracing_pipeline %s, MVK_CONFIG_ENABLE_EXPERIMENTAL_RAY_TRACING=%s",
              has_ext(ep, ne, "VK_KHR_acceleration_structure") ? "○" : "×", has_ext(ep, ne, "VK_KHR_ray_query") ? "○" : "×",
              has_ext(ep, ne, "VK_KHR_deferred_host_operations") ? "○" : "×", has_ext(ep, ne, "VK_KHR_ray_tracing_pipeline") ? "○" : "×",
-             mrt && *mrt ? mrt : JE("なし", "none"));
+             mrt && *mrt ? mrt : "none");
     }
-    vlog(JE("レイトレーシングの土台（acceleration structure・ray query）%s%s", "Ray tracing support (acceleration structure, ray query) %s%s"), caps & VR_CAP_RT ? "○" : "×",
-         like_ios() ? (like_ios_rt() ? JE("（iPhone のふり・VKR_LIKE_IOS_RT で名乗る）", " (pretending to be an iPhone; advertised with VKR_LIKE_IOS_RT)") : JE("（iPhone のふり：名乗らない）", " (pretending to be an iPhone; not advertised)")) : "");
+    vlog("Ray tracing support (acceleration structure, ray query) %s%s", caps & VR_CAP_RT ? "○" : "×",
+         like_ios() ? (like_ios_rt() ? " (pretending to be an iPhone; advertised with VKR_LIKE_IOS_RT)" : " (pretending to be an iPhone; not advertised)") : "");
 }
 
 // ---- 起動 ----
@@ -793,7 +792,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL dbg_cb(VkDebugUtilsMessageSeverityFlagBits
     if (d && d->pMessage) np_note(d->pMessage); // 300 件を超えても見る
     if (g_dbg_msgs < 300 && d && d->pMessage) {
         g_dbg_msgs++;
-        vlog(JE("MoltenVK（%s）：%.440s", "MoltenVK (%s): %.440s"), sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? JE("誤り", "error") : JE("注意", "warning"), d->pMessage);
+        vlog("MoltenVK (%s): %.440s", sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" : "warning", d->pMessage);
     }
     return VK_FALSE;
 }
@@ -911,14 +910,14 @@ static int vk_init(void) {
 #endif
     VkResult ir = vkCreateInstance(&ci, NULL, &g_inst);
     if (ir != VK_SUCCESS && use_ls) {
-        vlog(JE("MoltenVK の設定を付けた vkCreateInstance が失敗 (%d)。付けずに作り直す", "vkCreateInstance with MoltenVK settings failed (%d). Retrying without them"), ir);
+        vlog("vkCreateInstance with MoltenVK settings failed (%d). Retrying without them", ir);
         ci.pNext = NULL;
         if (mvk_fake_ext() != 2) ci.enabledExtensionCount--;
         use_ls = 0;
         g_mvk_state |= VR_MVK_CREATE_FAIL;
         ir = vkCreateInstance(&ci, NULL, &g_inst);
     }
-    if (ir != VK_SUCCESS) { vlog(JE("vkCreateInstance が失敗 (%d)", "vkCreateInstance failed (%d)"), ir); return 0; }
+    if (ir != VK_SUCCESS) { vlog("vkCreateInstance failed (%d)", ir); return 0; }
     if (use_ls) g_mvk_state |= VR_MVK_APPLIED;
     if (want_dbg) {
         PFN_vkCreateDebugUtilsMessengerEXT mk = (PFN_vkCreateDebugUtilsMessengerEXT) gipa(g_inst, "vkCreateDebugUtilsMessengerEXT");
@@ -930,14 +929,14 @@ static int vk_init(void) {
             .pfnUserCallback = dbg_cb,
         };
         if (!mk || mk(g_inst, &mi, NULL, &g_dbg_mess) != VK_SUCCESS) g_dbg_mess = VK_NULL_HANDLE;
-        if (g_dbg_mess) vlog(JE("MoltenVK の言い分を記録に流す", "Forwarding MoltenVK messages to the log"));
+        if (g_dbg_mess) vlog("Forwarding MoltenVK messages to the log");
     }
 #define LOAD(n) n = (PFN_##n) gipa(g_inst, #n);
     VKFUNCS(LOAD)
 #undef LOAD
     uint32_t n = 1;
     VkResult r = vkEnumeratePhysicalDevices(g_inst, &n, &g_pd);
-    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || n == 0) { vlog(JE("GPU が見つからない (%d, %u 台)", "No GPU found (%d, %u devices)"), r, n); return 0; }
+    if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || n == 0) { vlog("No GPU found (%d, %u devices)", r, n); return 0; }
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(g_pd, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne ? ne : 1, sizeof *ep);
@@ -945,7 +944,7 @@ static int vk_init(void) {
     for (uint32_t i = 0; i < ne; i++) if (!strcmp(ep[i].extensionName, "VK_KHR_portability_subset")) g_portability = 1;
     VkPhysicalDeviceProperties p;
     vkGetPhysicalDeviceProperties(g_pd, &p);
-    vlog(JE("受け手の GPU: %s", "Receiver GPU: %s"), p.deviceName);
+    vlog("Receiver GPU: %s", p.deviceName);
     detect_caps(ep, ne, p.apiVersion < want ? p.apiVersion : want);
     free(ep);
     return 1;
@@ -983,7 +982,7 @@ static int mem_room_ok(uint64_t size) {
     if (avail_kb < 0) return 1;
     uint64_t avail = (uint64_t) avail_kb << 10;
     if (size <= avail && avail - size >= ((uint64_t) margin << 20)) return 1; // size + 余裕 のあふれを避けて、引き算で比べる
-    vlog(JE("メモリ %llu MB は確保しない（端末に残っているのは %llu MB・余裕 %lld MB）", "Not allocating %llu MB of memory (the phone has %llu MB available, margin %lld MB)"),
+    vlog("Not allocating %llu MB of memory (the phone has %llu MB available, margin %lld MB)",
          (unsigned long long) (size >> 20), (unsigned long long) (avail >> 20), margin);
     return 0;
 #else
@@ -995,10 +994,10 @@ static int mem_room_ok(uint64_t size) {
 // vkAllocateMemory の失敗を記録に出す。GPU を失っていない（submit も待ちも失敗していない）のに device lost と答えたら、
 // 「足りない」に直す（vkAllocateMemory の答えに device lost は無い。アプリは「足りない」なら小さくして続けられる）
 static void alloc_fail_log(const VkMemoryAllocateInfo *mai, VkResult *res) {
-    vlog(JE("メモリ %llu MB（種類 %u）を確保できない (%d)", "Cannot allocate %llu MB of memory (type %u) (%d)"),
+    vlog("Cannot allocate %llu MB of memory (type %u) (%d)",
          (unsigned long long) (mai->allocationSize >> 20), mai->memoryTypeIndex, *res);
     if (*res == VK_ERROR_DEVICE_LOST && g_err == VK_SUCCESS) {
-        vlog(JE("GPU はまだ失っていないので、device lost を「足りない」（-2）に直して返す", "The GPU is not lost yet, so answering out of device memory (-2) instead of device lost"));
+        vlog("The GPU is not lost yet, so answering out of device memory (-2) instead of device lost");
         *res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
 }
@@ -1008,8 +1007,8 @@ static void bind_skip_log(const char *what, uint64_t id, uint64_t mid, int no_ob
     static unsigned n;
     n++;
     if (n <= 8 || (n & (n - 1)) == 0)
-        vlog(JE("%s %llu をメモリ %llu に結ばない（%s%s）。%u 回目", "Not binding %s %llu to memory %llu (%s%s), time %u"), what, (unsigned long long) id, (unsigned long long) mid,
-             no_obj ? JE("作れていない", "it was not created") : "", no_mem ? JE("・メモリが無い", ", no memory") : "", n);
+        vlog("Not binding %s %llu to memory %llu (%s%s), time %u", what, (unsigned long long) id, (unsigned long long) mid,
+             no_obj ? "it was not created" : "", no_mem ? ", no memory" : "", n);
 }
 
 // ---- インターネット共有の口（Backburner と同じく、USB を有線のネットワークとして使う道） ----
@@ -1224,17 +1223,16 @@ static void np_note(const char *m) {
     if (!m || g_np_seen) return;
     if (strstr(m, "NotPermitted") || strstr(m, "execution failed (code 7)")) {
         g_np_seen = 1;
-        vlog(JE("Metal が後ろに回ったアプリの仕事を断った（notPermitted）", "Metal refused work from the app in the background (notPermitted)"));
+        vlog("Metal refused work from the app in the background (notPermitted)");
     }
 }
 
 // 後ろに回ったので、この接続の GPU をやめる。real：出した仕事を失ったかもしれない（切れたあとに Vulkan を作り直す）
-static void bg_fail(int real, const char *why_ja, const char *why_en) {
+static void bg_fail(int real, const char *why_en) {
     if (g_err == VK_SUCCESS) {
         g_err = VK_ERROR_DEVICE_LOST;
-        vlog(JE("iPhone のアプリが後ろに回ったので、この接続では GPU を使わない（%s・アクセスガイド %s）。PC には device lost を返す",
-                "The iPhone app went to the background, so the GPU is not used on this connection (%s, Guided Access %s). Returning device lost to the PC"),
-             JE(why_ja, why_en), g_guided ? JE("入", "on") : JE("切", "off"));
+        vlog("The iPhone app went to the background, so the GPU is not used on this connection (%s, Guided Access %s). Returning device lost to the PC",
+             why_en, g_guided ? "on" : "off");
     }
     if (real) g_bgerr = 2;
     else if (!g_bgerr) g_bgerr = 1;
@@ -1244,12 +1242,12 @@ static void bg_fail(int real, const char *why_ja, const char *why_en) {
 static void bg_check(void) {
     if (g_np_seen) {
         g_np_seen = 0;
-        bg_fail(1, "Metal が仕事を断った", "Metal refused the work");
+        bg_fail(1, "Metal refused the work");
     }
     if (g_bg_hit) {
         g_bg_hit = 0;
         // 装置を作っていなければ（あいさつだけの接続など）、失う物は無い。出した仕事が残っていれば、捨てられたかもしれない
-        if (g_dev) bg_fail(g_nfl != 0, "後ろに回った", "went to the background");
+        if (g_dev) bg_fail(g_nfl != 0, "went to the background");
     }
 }
 
@@ -1257,7 +1255,7 @@ static void bg_check(void) {
 static void vk_err_note(VkResult r) {
     if (r != VK_ERROR_DEVICE_LOST) return;
     g_real_lost = 1;
-    if (g_paused) bg_fail(1, "後ろにいる間に GPU を失った", "lost the GPU while in the background");
+    if (g_paused) bg_fail(1, "lost the GPU while in the background");
 }
 
 // 試験用（PC の代役）：VKR_TEST_BG=n[:ms[:種類]] で、n 回目の VR_QUEUE_SUBMIT が届いたときに、アプリが
@@ -1271,7 +1269,7 @@ static void *tbg_thread(void *a) {
 #endif
     (void) a;
     sleep_ms(g_tbg_ms);
-    vlog(JE("試験用：アプリが前に戻ったことにする（VKR_TEST_BG）", "Test: the app is back in the foreground (VKR_TEST_BG)"));
+    vlog("Test: the app is back in the foreground (VKR_TEST_BG)");
     vkr_set_paused(0);
 #ifdef _WIN32
     return 0;
@@ -1296,13 +1294,13 @@ static void test_bg_tick(void) {
     }
     if (n <= 0 || ++seen != n) return;
     if (kind == 3) {
-        vlog(JE("試験用：MoltenVK が notPermitted と言ったことにする（VKR_TEST_BG・submit %lld 回目）", "Test: pretending MoltenVK reported notPermitted (VKR_TEST_BG, submit %lld)"), seen);
+        vlog("Test: pretending MoltenVK reported notPermitted (VKR_TEST_BG, submit %lld)", seen);
         np_note("MTLCommandBuffer \"\" execution failed (code 7): Insufficient Permission (to submit GPU work from background) "
                 "(00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)");
         return;
     }
-    vlog(JE("試験用：アプリが%sことにする（VKR_TEST_BG・submit %lld 回目）", "Test: the app %s (VKR_TEST_BG, submit %lld)"),
-         kind == 1 ? JE("切り替えの途中になった", "became inactive") : JE("後ろに回った", "went to the background"), seen);
+    vlog("Test: the app %s (VKR_TEST_BG, submit %lld)",
+         kind == 1 ? "became inactive" : "went to the background", seen);
     vkr_set_paused(kind == 1 ? 1 : 2);
     if (g_tbg_ms > 0) {
 #ifdef _WIN32
@@ -1321,15 +1319,15 @@ static void bg_gate(void) {
     bg_check();
     if (g_err != VK_SUCCESS || !g_paused) return;
     if (g_paused == 1) {
-        vlog(JE("アプリが切り替えの途中なので、前に戻るまで GPU に仕事を出さずに待つ", "The app is inactive, so not submitting GPU work until it returns to the foreground"));
+        vlog("The app is inactive, so not submitting GPU work until it returns to the foreground");
         double t0 = t_ms();
         while (g_paused == 1) sleep_ms(20);
         g_st.paused_ms += t_ms() - t0;
-        if (!g_paused) vlog(JE("前に戻ったので続ける", "Back in the foreground, continuing"));
+        if (!g_paused) vlog("Back in the foreground, continuing");
         bg_check();
         if (g_err != VK_SUCCESS || !g_paused) return;
     }
-    bg_fail(g_nfl != 0, "後ろに回った", "went to the background");
+    bg_fail(g_nfl != 0, "went to the background");
 }
 // 窓に出すコマとして PC に返した数（JPEG・H.264）。アプリが 1 秒ごとに読んで、毎秒のコマ数を出す
 static volatile uint64_t g_frames_total;
@@ -1560,7 +1558,7 @@ static void drain_upto(int k) {
         g_st.waits++;
         if (g_cur_op < 128) { g_st.wait_by_op[g_cur_op]++; g_st.wait_ms_by_op[g_cur_op] += dt; }
         if (r != VK_SUCCESS) {
-            vlog(JE("出した仕事を待てない (%d)", "Cannot wait for the submitted work (%d)"), r);
+            vlog("Cannot wait for the submitted work (%d)", r);
             if (r < 0) g_err = r;
             vk_err_note(r);
         }
@@ -1791,7 +1789,7 @@ static void watch_stop(void) {
     g_watch.n = g_watch.head = 0;
     g_watch.cur = VK_NULL_HANDLE;
     g_watch.dev = VK_NULL_HANDLE;
-    vlog(JE("終わった submit の見張りを止めた（知らせた %llu 回・見張った submit %llu）", "Stopped the submit watcher (notified %llu times, watched %llu submits)"), (unsigned long long) g_watch.pushes, (unsigned long long) g_watch.adds);
+    vlog("Stopped the submit watcher (notified %llu times, watched %llu submits)", (unsigned long long) g_watch.pushes, (unsigned long long) g_watch.adds);
 }
 
 // 糸を起こしたばかりなら 2（いまの仕事の一覧を全部積んである）・動いていれば 1・使えなければ 0
@@ -1823,7 +1821,7 @@ static int watch_start(vr_sock s) {
         g_watch.run = 0;
         g_watch.on = 0;
         g_watch.n = 0;
-        vlog(JE("見張りの糸を作れないので、終わった submit を知らせない", "Cannot create the watcher thread, so finished submits will not be signaled"));
+        vlog("Cannot create the watcher thread, so finished submits will not be signaled");
         watch_push(0, 1);
         return 0;
     }
@@ -1854,7 +1852,7 @@ static void watch_add(vr_sock s, VkFence f, uint64_t msg, VkDevice dev) {
     }
     watch_unlock();
     if (full) {
-        vlog(JE("見張りの一覧が満ちたので、終わった submit の押し出しをやめる", "The watcher list is full, so pushing finished submits is turned off"));
+        vlog("The watcher list is full, so pushing finished submits is turned off");
         watch_push(0, 1);
     }
 }
@@ -2095,7 +2093,7 @@ static void gw_free(VkDevice d) {
         if (g_gw.pool) vkDestroyCommandPool(d, g_gw.pool, NULL);
     }
     if (g_gw.copies)
-        vlog(JE("書き込みを GPU で写した：%llu 通・%.1f MB・%llu 回出した（写し場が空くのを待った %llu 回）", "Writes copied on the GPU: %llu messages, %.1f MB, %llu submits (waited for a free staging slot %llu times)"),
+        vlog("Writes copied on the GPU: %llu messages, %.1f MB, %llu submits (waited for a free staging slot %llu times)",
              (unsigned long long) g_gw.copies, g_gw.bytes / 1e6, (unsigned long long) g_gw.flushes, (unsigned long long) g_gw.waits);
     free(g_gw.rg);
     memset(&g_gw, 0, sizeof g_gw);
@@ -2115,8 +2113,8 @@ static int gw_setup(uint32_t fam) {
         if (vkAllocateCommandBuffers(g_dev, &ai, &g_gw.s[i].cb) != VK_SUCCESS || vkCreateFence(g_dev, &fi, NULL, &g_gw.s[i].f) != VK_SUCCESS) { g_gw.broken = 1; break; }
         cbi(GW_CB_BASE + (uint64_t) i, 1);
     }
-    if (g_gw.broken) { vlog(JE("書き込みを GPU で写す支度ができない。前のやり方（CPU で待って書く）にする", "Cannot set up GPU-side write copies. Using the old way (wait on the CPU, then write)")); return 0; }
-    vlog(JE("まだ走っている仕事が使うメモリへの書き込みは、GPU の上で順に写す（VKR_GPU_WRITE=0 で前のやり方）", "Writes to memory that running work still uses are copied in order on the GPU (VKR_GPU_WRITE=0 for the old way)"));
+    if (g_gw.broken) { vlog("Cannot set up GPU-side write copies. Using the old way (wait on the CPU, then write)"); return 0; }
+    vlog("Writes to memory that running work still uses are copied in order on the GPU (VKR_GPU_WRITE=0 for the old way)");
     return 1;
 }
 // メモリ全体に重ねた buffer（写し先）。作れなければ 0
@@ -2174,7 +2172,7 @@ static void gw_flush(void) {
     VkResult res = g_err ? g_err : vkQueueSubmit(x->q, 1, &si, x->f);
     g_gw.flushes++;
     if (res != VK_SUCCESS) {
-        vlog(JE("書き込みを写す submit が失敗 (%d)", "The submit that copies writes failed (%d)"), res);
+        vlog("The submit that copies writes failed (%d)", res);
         if (res < 0) g_err = res;
         if (real) vk_err_note(res);
         x->state = 0;
@@ -2461,8 +2459,8 @@ static const char *pc_dir(void) {
         pc_mkdir(cand[i]);
         if (pc_probe(cand[i])) { snprintf(g_pc_use, sizeof g_pc_use, "%s", cand[i]); break; }
     }
-    if (g_pc_use[0]) vlog(JE("pipeline cache の置き場：%s", "pipeline cache folder: %s"), g_pc_use);
-    else vlog(JE("pipeline cache の置き場が見つからない・書けない。ファイルには残さない", "No writable pipeline cache folder. Not saving it to a file"));
+    if (g_pc_use[0]) vlog("pipeline cache folder: %s", g_pc_use);
+    else vlog("No writable pipeline cache folder. Not saving it to a file");
     return g_pc_use;
 }
 static int pc_path(int slot, char *out, size_t cap) {
@@ -2476,17 +2474,17 @@ static uint8_t *pc_load(int slot, size_t *n, const char **why) {
     char path[720];
     *n = 0;
     *why = NULL;
-    if (!pc_path(slot, path, sizeof path)) { *why = JE("置き場なし", "no folder"); return NULL; }
+    if (!pc_path(slot, path, sizeof path)) { *why = "no folder"; return NULL; }
     FILE *f = fopen(path, "rb");
-    if (!f) { *why = JE("ファイルなし", "no file"); return NULL; }
+    if (!f) { *why = "no file"; return NULL; }
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     uint8_t *buf = NULL;
-    if (sz < 0 || (size_t) sz < PC_HDR + sizeof(VkPipelineCacheHeaderVersionOne)) *why = JE("小さすぎる", "too small");
-    else if ((size_t) sz > PC_HDR + pc_max_bytes()) *why = JE("上限より大きい", "over the size limit");
-    else if (!(buf = malloc((size_t) sz))) *why = JE("メモリ不足", "out of memory");
-    else if (fread(buf, 1, (size_t) sz, f) != (size_t) sz) *why = JE("読めない", "read failed");
+    if (sz < 0 || (size_t) sz < PC_HDR + sizeof(VkPipelineCacheHeaderVersionOne)) *why = "too small";
+    else if ((size_t) sz > PC_HDR + pc_max_bytes()) *why = "over the size limit";
+    else if (!(buf = malloc((size_t) sz))) *why = "out of memory";
+    else if (fread(buf, 1, (size_t) sz, f) != (size_t) sz) *why = "read failed";
     fclose(f);
     if (*why) { free(buf); return NULL; }
     uint32_t fmt;
@@ -2494,17 +2492,17 @@ static uint8_t *pc_load(int slot, size_t *n, const char **why) {
     memcpy(&fmt, buf + 4, 4);
     memcpy(&psz, buf + 8, 8);
     memcpy(&sum, buf + 16, 8);
-    if (memcmp(buf, "PGPC", 4) || fmt != 1) *why = JE("見出しが違う", "bad file header");
-    else if (psz != (uint64_t) sz - PC_HDR) *why = JE("大きさが合わない（途中で切れている）", "size mismatch (truncated)");
-    else if (pc_fnv(buf + PC_HDR, (size_t) psz) != sum) *why = JE("検査値が合わない（壊れている）", "checksum mismatch (corrupt)");
+    if (memcmp(buf, "PGPC", 4) || fmt != 1) *why = "bad file header";
+    else if (psz != (uint64_t) sz - PC_HDR) *why = "size mismatch (truncated)";
+    else if (pc_fnv(buf + PC_HDR, (size_t) psz) != sum) *why = "checksum mismatch (corrupt)";
     else {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(g_pd, &p);
         VkPipelineCacheHeaderVersionOne h;
         memcpy(&h, buf + PC_HDR, sizeof h);
-        if (h.headerSize < sizeof h || h.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE) *why = JE("Vulkan の頭が読めない", "unreadable Vulkan header");
-        else if (h.vendorID != p.vendorID || h.deviceID != p.deviceID) *why = JE("GPU が違う（vendorID・deviceID）", "different GPU (vendorID/deviceID)");
-        else if (memcmp(h.pipelineCacheUUID, p.pipelineCacheUUID, VK_UUID_SIZE)) *why = JE("ドライバの版が違う（pipelineCacheUUID）", "different driver (pipelineCacheUUID)");
+        if (h.headerSize < sizeof h || h.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE) *why = "unreadable Vulkan header";
+        else if (h.vendorID != p.vendorID || h.deviceID != p.deviceID) *why = "different GPU (vendorID/deviceID)";
+        else if (memcmp(h.pipelineCacheUUID, p.pipelineCacheUUID, VK_UUID_SIZE)) *why = "different driver (pipelineCacheUUID)";
     }
     if (*why) { free(buf); return NULL; }
     *n = (size_t) psz;
@@ -2514,7 +2512,7 @@ static uint8_t *pc_load(int slot, size_t *n, const char **why) {
 static void pc_dev_add(VkDevice d) {
     if (!pc_enabled()) {
         static int told;
-        if (!told) { told = 1; vlog(JE("pipeline cache：切ってある（PGPU_PCACHE=0）", "pipeline cache: off (PGPU_PCACHE=0)")); }
+        if (!told) { told = 1; vlog("pipeline cache: off (PGPU_PCACHE=0)"); }
         return;
     }
     if (!vkCreatePipelineCache || !vkGetPipelineCacheData || !vkDestroyPipelineCache) return;
@@ -2530,17 +2528,17 @@ static void pc_dev_add(VkDevice d) {
     VkPipelineCache c = VK_NULL_HANDLE;
     VkResult r = vkCreatePipelineCache(d, &ci, NULL, &c);
     if (r != VK_SUCCESS && data) {
-        vlog(JE("pipeline cache：前のファイルをドライバが読めない (%d)。空から始める", "pipeline cache: the driver could not read the old file (%d). Starting empty"), r);
+        vlog("pipeline cache: the driver could not read the old file (%d). Starting empty", r);
         free(data);
         data = NULL;
         n = 0;
-        why = JE("ドライバが読めない", "driver rejected it");
+        why = "driver rejected it";
         ci.initialDataSize = 0;
         ci.pInitialData = NULL;
         c = VK_NULL_HANDLE;
         r = vkCreatePipelineCache(d, &ci, NULL, &c);
     }
-    if (r != VK_SUCCESS) { vlog(JE("pipeline cache を作れない (%d)。PC から届く pipeline は cache なしで作る", "Cannot create the pipeline cache (%d). Pipelines will be created without it"), r); free(data); return; }
+    if (r != VK_SUCCESS) { vlog("Cannot create the pipeline cache (%d). Pipelines will be created without it", r); free(data); return; }
     g_pcd[i].dev = d;
     g_pcd[i].cache = c;
     g_pcd[i].slot = slot;
@@ -2549,9 +2547,9 @@ static void pc_dev_add(VkDevice d) {
     g_pcd[i].made = 0;
     if (data) {
         g_pcx.loaded += n;
-        vlog(JE("pipeline cache：読み込んだ %llu バイト（装置 %d 番目）", "pipeline cache: loaded %llu bytes (device slot %d)"), (unsigned long long) n, slot);
+        vlog("pipeline cache: loaded %llu bytes (device slot %d)", (unsigned long long) n, slot);
     } else
-        vlog(JE("pipeline cache：読み込んだ 0 バイト（装置 %d 番目・%s）", "pipeline cache: loaded 0 bytes (device slot %d, %s)"), slot, why ? why : "?");
+        vlog("pipeline cache: loaded 0 bytes (device slot %d, %s)", slot, why ? why : "?");
     free(data);
 }
 static VkPipelineCache pc_for(VkDevice d) {
@@ -2574,7 +2572,7 @@ static void pc_save(int i) {
     VkResult r = vkGetPipelineCacheData(g_pcd[i].dev, g_pcd[i].cache, &n, NULL);
     if (r != VK_SUCCESS || n < sizeof(VkPipelineCacheHeaderVersionOne)) {
         static int told1;
-        if (!told1) { told1 = 1; vlog(JE("pipeline cache：中身を取れない (%d・%llu バイト)。保存しない", "pipeline cache: cannot read its data (%d, %llu bytes). Not saving"), r, (unsigned long long) n); }
+        if (!told1) { told1 = 1; vlog("pipeline cache: cannot read its data (%d, %llu bytes). Not saving", r, (unsigned long long) n); }
         return;
     }
     if (n > pc_max_bytes()) {
@@ -2583,7 +2581,7 @@ static void pc_save(int i) {
         g_pcd[i].sz = 0;
         g_pcd[i].sum = 0;
         g_pcd[i].made = 0;
-        vlog(JE("pipeline cache：%llu バイトで上限（%llu バイト）を超えた。ファイルを捨てて、保存しない", "pipeline cache: %llu bytes is over the limit (%llu bytes). Removed the file, not saving"), (unsigned long long) n, (unsigned long long) pc_max_bytes());
+        vlog("pipeline cache: %llu bytes is over the limit (%llu bytes). Removed the file, not saving", (unsigned long long) n, (unsigned long long) pc_max_bytes());
         return;
     }
     uint8_t *buf = malloc(PC_HDR + n);
@@ -2592,7 +2590,7 @@ static void pc_save(int i) {
     if ((r != VK_SUCCESS && r != VK_INCOMPLETE) || n < sizeof(VkPipelineCacheHeaderVersionOne)) {
         // lavapipe は空の cache で 20 バイトしか返さない（頭の途中まで）。中身を出さないドライバとして、1 回だけ知らせて保存しない
         static int told;
-        if (!told) { told = 1; vlog(JE("pipeline cache：ドライバが返した中身が頭より短い (%d・%llu バイト)。このドライバは cache の中身を出さないので保存しない", "pipeline cache: the driver returned less than a header (%d, %llu bytes). It does not export its cache, so not saving"), r, (unsigned long long) n); }
+        if (!told) { told = 1; vlog("pipeline cache: the driver returned less than a header (%d, %llu bytes). It does not export its cache, so not saving", r, (unsigned long long) n); }
         free(buf);
         return;
     }
@@ -2602,7 +2600,7 @@ static void pc_save(int i) {
     memcpy(&h, buf + PC_HDR, sizeof h);
     if (h.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || h.vendorID != p.vendorID || h.deviceID != p.deviceID ||
         memcmp(h.pipelineCacheUUID, p.pipelineCacheUUID, VK_UUID_SIZE)) {
-        vlog(JE("pipeline cache：ドライバが返した頭がこの GPU と合わない。保存しない", "pipeline cache: the header from the driver does not match this GPU. Not saving"));
+        vlog("pipeline cache: the header from the driver does not match this GPU. Not saving");
         free(buf);
         return;
     }
@@ -2626,13 +2624,13 @@ static void pc_save(int i) {
         ok = rename(tmp, path) == 0;
 #endif
     }
-    if (!ok) { remove(tmp); vlog(JE("pipeline cache：ファイルに書けない（%s）", "pipeline cache: cannot write the file (%s)"), path); }
+    if (!ok) { remove(tmp); vlog("pipeline cache: cannot write the file (%s)", path); }
     else {
         g_pcd[i].sum = sum;
         g_pcd[i].sz = n;
         g_pcd[i].made = 0;
         g_pcx.saved += n;
-        vlog(JE("pipeline cache：保存した %llu バイト（装置 %d 番目）", "pipeline cache: saved %llu bytes (device slot %d)"), (unsigned long long) n, g_pcd[i].slot);
+        vlog("pipeline cache: saved %llu bytes (device slot %d)", (unsigned long long) n, g_pcd[i].slot);
     }
     free(buf);
 }
@@ -2658,7 +2656,7 @@ static void pc_tick(void) {
 }
 // 接続の終わりに、この接続での pipeline の作成の数と時間を記録に出す
 static void pc_report(void) {
-    if (g_pcx.n) vlog(JE("pipeline の作成：%u 本・合計 %.1f ms（この接続）", "Pipeline creation: %u pipelines, %.1f ms total (this connection)"), g_pcx.n, g_pcx.ms);
+    if (g_pcx.n) vlog("Pipeline creation: %u pipelines, %.1f ms total (this connection)", g_pcx.n, g_pcx.ms);
     g_pcx.n = 0;
     g_pcx.ms = 0;
 }
@@ -2728,12 +2726,12 @@ static void cleanup(void) {
     // 合図を待ったまま残った仕事は、待たれている値を受け手が合図して流してから待つ
     for (int round = 0; g_nfl && g_dev && round < 8; round++) {
         int n = unblock_waits();
-        if (n) vlog(JE("切れたあとに合図を待っていた仕事が残ったので、受け手が %d 個合図した", "Jobs waiting on signals were left after the disconnect, so the receiver signaled %d of them"), n);
+        if (n) vlog("Jobs waiting on signals were left after the disconnect, so the receiver signaled %d of them", n);
         drain();
         if (!n) break;
     }
     if (g_nfl) {
-        vlog(JE("合図を待つ仕事が %d 本残ったまま片づける", "Cleaning up with %d signal-waiting jobs still left"), g_nfl);
+        vlog("Cleaning up with %d signal-waiting jobs still left", g_nfl);
         g_nfl = 0;
     }
     jp_reset();
@@ -2742,7 +2740,7 @@ static void cleanup(void) {
     g_ncbi = 0;
     // 後ろに回ったので出さずに断っただけ（GPU は失っていない）なら、Vulkan を作り直さない（PC の代役もプロセスを終えない）
     if (g_err == VK_ERROR_DEVICE_LOST && (g_bgerr != 1 || g_real_lost)) g_lost = 1;
-    if (g_bgerr) vlog(JE("後ろに回って終えた装置を片づけた。アプリを前に出せば、次の接続を受けられる", "Cleaned up the device ended by the background. Bring the app to the front to accept the next connection"));
+    if (g_bgerr) vlog("Cleaned up the device ended by the background. Bring the app to the front to accept the next connection");
     g_bgerr = 0;
     g_real_lost = 0;
     g_err = VK_SUCCESS;
@@ -2864,7 +2862,7 @@ static VkResult mvk_apply_config(const char *tx, size_t tl) {
         // 装置が使っている instance は消せない
         st = VR_MVK_BUSY;
         res = VK_ERROR_TOO_MANY_OBJECTS;
-        vlog(JE("MoltenVK の設定を渡せない：装置がもうある（接続したらすぐ、装置を作る前に渡す）", "Cannot pass MoltenVK settings: a device already exists (they must come right after connecting, before any device)"));
+        vlog("Cannot pass MoltenVK settings: a device already exists (they must come right after connecting, before any device)");
     } else if (mvkcfg_equal(&want, &g_mvk_cfg)) {
         st = g_mvk_cfg.n ? VR_MVK_APPLIED : 0; // 同じ設定が付いている（作り直さない）
     } else {
@@ -2875,12 +2873,12 @@ static VkResult mvk_apply_config(const char *tx, size_t tl) {
         g_dbg_msgs = 0;
         if (!vk_init()) {
             // 設定を付けたせいかもしれない。外してもう一度作る
-            vlog(JE("MoltenVK の設定を付けた instance を作り直せない。設定を外してもう一度作る", "Cannot recreate the instance with MoltenVK settings. Retrying without them"));
+            vlog("Cannot recreate the instance with MoltenVK settings. Retrying without them");
             mvkcfg_clear(&g_mvk_cfg);
             dbg_stop();
             if (g_inst) vkDestroyInstance(g_inst, NULL);
             g_inst = VK_NULL_HANDLE;
-            if (!vk_init()) vlog(JE("Vulkan を作り直せない", "Cannot recreate Vulkan"));
+            if (!vk_init()) vlog("Cannot recreate Vulkan");
             st = VR_MVK_CREATE_FAIL;
             res = VK_ERROR_INITIALIZATION_FAILED;
         } else {
@@ -2893,13 +2891,13 @@ static VkResult mvk_apply_config(const char *tx, size_t tl) {
         if (st & VR_MVK_APPLIED) {
             char eff[300];
             mvkcfg_format(&g_mvk_cfg, eff, sizeof eff);
-            vlog(JE("MoltenVK の設定を渡した（VK_EXT_layer_settings・instance を作り直した。MoltenVK が受け取ったかは読み戻せないので速さで確かめる）：%s", "Passed MoltenVK settings (VK_EXT_layer_settings, instance recreated; MoltenVK offers no read-back, so verify by speed): %s"), eff);
+            vlog("Passed MoltenVK settings (VK_EXT_layer_settings, instance recreated; MoltenVK offers no read-back, so verify by speed): %s", eff);
         } else if (!g_mvk_cfg.n && want.n) {
-            vlog(JE("MoltenVK の設定は付かなかった（%s）", "MoltenVK settings were not applied (%s)"),
-                 st & VR_MVK_NO_EXT ? JE("この Vulkan は VK_EXT_layer_settings を持たない", "this Vulkan has no VK_EXT_layer_settings") : JE("付けて作るのに失敗した", "instance creation with them failed"));
+            vlog("MoltenVK settings were not applied (%s)",
+                 st & VR_MVK_NO_EXT ? "this Vulkan has no VK_EXT_layer_settings" : "instance creation with them failed");
         }
     }
-    if (bad) vlog(JE("MoltenVK の設定：許していない・読めない指定を %d 個断った：%s", "MoltenVK settings: refused %d entries that are not allowed or not readable: %s"), bad, rej);
+    if (bad) vlog("MoltenVK settings: refused %d entries that are not allowed or not readable: %s", bad, rej);
     char eff[300];
     mvkcfg_format(&g_mvk_cfg, eff, sizeof eff);
     vr_u32(&g_out, st);
@@ -2968,7 +2966,7 @@ static void set_dynamic(VkCommandBuffer cb, uint32_t st, uint32_t n, const uint3
     case VK_DYNAMIC_STATE_STENCIL_REFERENCE: NEED(2); vkCmdSetStencilReference(cb, v[0], v[1]); return;
     default: break;
     }
-    if (!(g_caps & VR_CAP_EXT_DYNAMIC_STATE)) { vlog(JE("この値（%u）は変えられない", "This value (%u) cannot be changed"), st); return; }
+    if (!(g_caps & VR_CAP_EXT_DYNAMIC_STATE)) { vlog("This value (%u) cannot be changed", st); return; }
     switch (st) {
     case VK_DYNAMIC_STATE_CULL_MODE: NEED(1); vkCmdSetCullMode(cb, v[0]); return;
     case VK_DYNAMIC_STATE_FRONT_FACE: NEED(1); vkCmdSetFrontFace(cb, (VkFrontFace) v[0]); return;
@@ -2987,7 +2985,7 @@ static void set_dynamic(VkCommandBuffer cb, uint32_t st, uint32_t n, const uint3
     default: break;
     }
 #undef NEED
-    vlog(JE("知らない値の変え方 %u（値 %u 個）", "Unknown way to change a value %u (%u values)"), st, n);
+    vlog("Unknown way to change a value %u (%u values)", st, n);
 }
 
 // pipeline layout と pipeline が持つ set の数を覚える（ent の size に「数＋1」。0 は分からない。layout と pipeline では size を使っていない）。
@@ -3047,7 +3045,7 @@ static VkAccelerationStructureGeometryKHR *rd_geoms(vr_rd *r, uint32_t *count) {
             x->arrayOfPointers = vr_ru32(r);
             x->data.deviceAddress = vr_ru64(r);
         } else {
-            vlog(JE("acceleration structure：知らない geometry の種類 %u", "acceleration structure: unknown geometry type %u"), (unsigned) g[i].geometryType);
+            vlog("acceleration structure: unknown geometry type %u", (unsigned) g[i].geometryType);
             r->bad = 1;
         }
     }
@@ -3223,42 +3221,40 @@ static void __attribute__((unused)) rp_where_maps(const char *tag, uint64_t pc, 
 }
 // 落ちたときの手がかりを記録に書く。命令 34（RECORD_COMMAND_BUFFER）の最中か、記録の再生の途中のときだけ書く
 static void __attribute__((unused)) rp_dump_crash(void) {
-    int en = g_lang_en > 0;
     if (g_cur_op != VR_RECORD_COMMAND_BUFFER && !g_rp.phase) return;
     rp_line l = { .n = 0 };
     static const char *const ph_en[] = { "not replaying", "vkResetCommandBuffer/vkBeginCommandBuffer", "replaying commands", "vkEndCommandBuffer" };
-    static const char *const ph_ja[] = { "再生していない", "vkResetCommandBuffer・vkBeginCommandBuffer", "命令の再生", "vkEndCommandBuffer" };
     uint32_t ph = g_rp.phase < 4 ? g_rp.phase : 0;
-    rpl_s(&l, en ? "Crash site (recording replay): phase " : "落ちた場所（記録の再生）：段階 ");
-    rpl_s(&l, en ? ph_en[ph] : ph_ja[ph]);
-    rpl_s(&l, en ? ", command buffer " : "・command buffer ");
+    rpl_s(&l, "Crash site (recording replay): phase ");
+    rpl_s(&l, ph_en[ph]);
+    rpl_s(&l, ", command buffer ");
     rpl_u(&l, g_rp.cid);
-    rpl_s(&l, en ? ", recording #" : "・記録の ");
+    rpl_s(&l, ", recording #");
     rpl_u(&l, g_rp.rec);
-    rpl_s(&l, en ? ", stream " : " 回目・命令の並び ");
+    rpl_s(&l, ", stream ");
     rpl_u(&l, g_rp.len);
-    rpl_s(&l, en ? " bytes, commands read so far " : " バイト・ここまでに読んだ命令 ");
+    rpl_s(&l, " bytes, commands read so far ");
     rpl_u(&l, g_rp.n);
-    rpl_s(&l, en ? ", pipeline graphics " : " 個・pipeline 描く ");
+    rpl_s(&l, ", pipeline graphics ");
     rpl_u(&l, g_rp.gfx_pipe);
-    rpl_s(&l, en ? " compute " : " 計算 ");
+    rpl_s(&l, " compute ");
     rpl_u(&l, g_rp.cmp_pipe);
-    rpl_s(&l, en ? ", empty-handle guards so far " : "・空の handle の守りで飛ばした数 ");
+    rpl_s(&l, ", empty-handle guards so far ");
     rpl_u(&l, g_rpg_total);
     rp_emit(&l);
     uint32_t head = g_rp.head, shown = head < RP_RING ? head : RP_RING;
     if (shown > 12) shown = 12; // 直前の 12 個まで
     for (uint32_t i = 0; i < shown; i++) {
         uint32_t k = (head - 1 - i) & (RP_RING - 1);
-        rpl_s(&l, i ? (en ? "  before: #" : "  直前：#") : (en ? "  now: #" : "  いま：#"));
+        rpl_s(&l, i ? "  before: #" : "  now: #");
         rpl_u(&l, g_rp.ring[k].idx);
         rpl_s(&l, " ");
         rpl_s(&l, rp_cmd_name(g_rp.ring[k].op));
         rpl_s(&l, " (op ");
         rpl_u(&l, g_rp.ring[k].op);
-        rpl_s(&l, en ? ", offset " : "・位置 ");
+        rpl_s(&l, ", offset ");
         rpl_u(&l, g_rp.ring[k].at);
-        rpl_s(&l, en ? ", recording " : "・記録 ");
+        rpl_s(&l, ", recording ");
         rpl_u(&l, g_rp.ring[k].rec);
         rpl_s(&l, ") a=");
         rpl_u(&l, g_rp.ring[k].a);
@@ -3285,15 +3281,13 @@ static void rp_guard(uint32_t op, const char *what, uint64_t id, uint32_t why) {
             g_rpg[i].n++;
             // 数が 10 倍になるたびに合計だけ 1 行足す
             if (g_rpg[i].n == 100 || g_rpg[i].n == 10000 || g_rpg[i].n == 1000000)
-                vlog(JE("空の handle の守り：%s の %s は %llu 回になった", "Empty handle guard: %s with %s reached %llu times"), rp_cmd_name(op), what, (unsigned long long) g_rpg[i].n);
+                vlog("Empty handle guard: %s with %s reached %llu times", rp_cmd_name(op), what, (unsigned long long) g_rpg[i].n);
             return;
         }
     if (g_rpg_nk < 64) g_rpg[g_rpg_nk++] = (rpg_kind) { op, what, why, 1 };
-    static const char *const why_ja[] = { "作れていないか、消えている", "メモリに結べていない", "範囲の外", "使えない値" };
     static const char *const why_en[] = { "does not exist (not created, or destroyed)", "is not bound to memory", "is out of range", "is invalid" };
-    vlog(JE("空の handle の守り：%s は %s %llu を使うが、それは%s。この命令（の該当の部分）を飛ばす（種類ごとの最初の 1 回だけ書く・command buffer %llu・記録 %llu 回目・命令 %u 番目）",
-            "Empty handle guard: %s uses %s %llu, which %s. Skipping this command (or that part of it). Only the first of each kind is logged (command buffer %llu, recording #%llu, command #%u)"),
-         rp_cmd_name(op), what, (unsigned long long) id, JE(why_ja[why & 3], why_en[why & 3]),
+    vlog("Empty handle guard: %s uses %s %llu, which %s. Skipping this command (or that part of it). Only the first of each kind is logged (command buffer %llu, recording #%llu, command #%u)",
+         rp_cmd_name(op), what, (unsigned long long) id, why_en[why & 3],
          (unsigned long long) g_rp.cid, (unsigned long long) g_rp.rec, (unsigned) g_rp.n);
 }
 
@@ -3383,8 +3377,7 @@ static void rp_desc_check(uint32_t type, uint64_t bid, VkDescriptorBufferInfo *b
     static unsigned n_clamp, n_align, n_out;
     if (eff > lim) {
         if (++n_clamp <= 5 || (n_clamp & (n_clamp - 1)) == 0)
-            vlog(JE("descriptor の range が上限を超える：%s・buffer %llu（%llu バイト）・offset %llu・range %lld > %s %llu。上限に切り詰める（%u 回目）",
-                    "Descriptor range exceeds the limit: %s, buffer %llu (%llu bytes), offset %llu, range %lld > %s %llu. Clamping it (time %u)"),
+            vlog("Descriptor range exceeds the limit: %s, buffer %llu (%llu bytes), offset %llu, range %lld > %s %llu. Clamping it (time %u)",
                  ubo ? "uniform" : "storage", (unsigned long long) bid, (unsigned long long) size, (unsigned long long) bi->offset,
                  bi->range == VK_WHOLE_SIZE ? -1LL : (long long) bi->range, ubo ? "maxUniformBufferRange" : "maxStorageBufferRange", (unsigned long long) lim, n_clamp);
         bi->range = lim;
@@ -3392,10 +3385,10 @@ static void rp_desc_check(uint32_t type, uint64_t bid, VkDescriptorBufferInfo *b
     }
     uint64_t al = ubo ? g_rpl.min_ubo_align : g_rpl.min_ssbo_align;
     if (al && (bi->offset % al) && (++n_align <= 5 || (n_align & (n_align - 1)) == 0))
-        vlog(JE("descriptor の offset が揃っていない：%s・buffer %llu・offset %llu（揃いは %llu）（%u 回目）", "Descriptor offset is misaligned: %s, buffer %llu, offset %llu (alignment %llu) (time %u)"),
+        vlog("Descriptor offset is misaligned: %s, buffer %llu, offset %llu (alignment %llu) (time %u)",
              ubo ? "uniform" : "storage", (unsigned long long) bid, (unsigned long long) bi->offset, (unsigned long long) al, n_align);
     if (size && (bi->offset > size || eff > size - bi->offset) && (++n_out <= 5 || (n_out & (n_out - 1)) == 0))
-        vlog(JE("descriptor の範囲が buffer の外：buffer %llu（%llu バイト）・offset %llu・range %llu（%u 回目）", "Descriptor range is outside the buffer: buffer %llu (%llu bytes), offset %llu, range %llu (time %u)"),
+        vlog("Descriptor range is outside the buffer: buffer %llu (%llu bytes), offset %llu, range %llu (time %u)",
              (unsigned long long) bid, (unsigned long long) size, (unsigned long long) bi->offset, (unsigned long long) eff, n_out);
 }
 
@@ -3409,7 +3402,7 @@ static int rp_check_dyn(uint32_t op, const uint64_t *sids, uint32_t ns, const ui
     for (uint32_t s = 0; s < ns; s++) { ent *se = find(sids[s]); if (se && se->dyn) expected += ((dynlist *) se->dyn)->n; }
     if (expected != nd) {
         static unsigned nm;
-        if (++nm <= 4) vlog(JE("dynamic offset の数 %u が、set の表の dynamic descriptor の数 %u と合わない（照らさない・%u 回目）", "The number of dynamic offsets (%u) differs from the dynamic descriptors recorded for the sets (%u); not checking (time %u)"), nd, expected, nm);
+        if (++nm <= 4) vlog("The number of dynamic offsets (%u) differs from the dynamic descriptors recorded for the sets (%u); not checking (time %u)", nd, expected, nm);
         return 0;
     }
     uint32_t di = 0;
@@ -3463,7 +3456,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             uint64_t pid = vr_ru64(r);
             VkPipeline pl = OBJ(VkPipeline, pid);
             RP_AB(pid, bp);
-            tracef(ci, "  pipeline %llu%s", (unsigned long long) pid, pl ? "" : JE("（無い）", " (missing)"));
+            tracef(ci, "  pipeline %llu%s", (unsigned long long) pid, pl ? "" : " (missing)");
             if (pl) vkCmdBindPipeline(cb, (VkPipelineBindPoint) bp, pl);
             if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) { gfx_pl = pl != VK_NULL_HANDLE; uses[0] = pipe_set_mask(pid); g_rp.gfx_pipe = pid; }
             else if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) { cmp_pl = pl != VK_NULL_HANDLE; uses[1] = pipe_set_mask(pid); g_rp.cmp_pipe = pid; }
@@ -3486,7 +3479,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
                 if (!sets[i] && !nmiss++) miss_id = sid;
                 if (dbg_on() && ci) {
                     vr_buf *d = dset_of(sid);
-                    tracef(ci, JE("  set %llu%s：%.*s", "  set %llu%s: %.*s"), (unsigned long long) sid, sets[i] ? "" : JE("（無い）", " (missing)"), (int) d->n, d->p ? (const char *) d->p : "");
+                    tracef(ci, "  set %llu%s: %.*s", (unsigned long long) sid, sets[i] ? "" : " (missing)", (int) d->n, d->p ? (const char *) d->p : "");
                 }
                 if (ci) {
                     cbi_add_set(ci, sid);
@@ -3515,9 +3508,9 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             } else {
                 // つながなかった番号には前の set が残るか、何もつながっていない。どちらもその番号を使う draw は描けない
                 if (k >= 0) miss[k] |= range;
-                if (!pl) vlog(JE("descriptor set をつなぐ layout が無いので飛ばした", "Skipped: there is no layout to bind the descriptor set"));
+                if (!pl) vlog("Skipped: there is no layout to bind the descriptor set");
                 else if (++g_missing_set_binds <= 20 || g_missing_set_binds % 1000 == 0)
-                    vlog(JE("受け手に無い descriptor set（%llu）をつなごうとした（%u 番から %u 個のうち %u 個が無い・command buffer %llu・%llu 回目）。つながずに、その番号を使う draw・dispatch を飛ばす", "Tried to bind a descriptor set (%llu) the receiver does not have (from set %u: %u sets, %u missing; command buffer %llu, run %llu). Not binding it, and skipping the draws and dispatches that use those numbers"),
+                    vlog("Tried to bind a descriptor set (%llu) the receiver does not have (from set %u: %u sets, %u missing; command buffer %llu, run %llu). Not binding it, and skipping the draws and dispatches that use those numbers",
                          (unsigned long long) miss_id, first, n, nmiss, (unsigned long long) (ci ? ci->cb : 0), (unsigned long long) g_missing_set_binds);
             }
             SET_GATE();
@@ -3530,12 +3523,12 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             if (dbg_on() && d) {
                 char h[200] = "";
                 for (uint32_t i = 0; i < sz / 4 && i < 24; i++) snprintf(h + strlen(h), sizeof h - strlen(h), " %u", ((const uint32_t *) d)[i]);
-                tracef(ci, JE("  push %u バイト:%s", "  push %u bytes:%s"), sz, h);
+                tracef(ci, "  push %u bytes:%s", sz, h);
             }
             // 大きさ・位置は 4 の倍数で、GPU の上限（maxPushConstantsSize）に収まること。外れるとドライバが定数の置き場の外へ書く（crash34）
             if (d && pl && rp_guard_on() && (!st || !sz || (off & 3) || (sz & 3) || (uint64_t) off + sz > g_rpl.max_push)) rp_guard(op, "push constants range", off, 3);
             else if (d && pl) vkCmdPushConstants(cb, pl, st, off, sz, d);
-            else if (d) vlog(JE("push constants の layout が無いので飛ばした", "Skipped: there is no layout for push constants"));
+            else if (d) vlog("Skipped: there is no layout for push constants");
         } break;
         case VR_CMD_DISPATCH: {
             uint32_t x = vr_ru32(r), y = vr_ru32(r), z = vr_ru32(r);
@@ -3573,7 +3566,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             if (dbg_on()) {
                 ent *se = find(sid), *de = find(did);
                 for (uint32_t i = 0; i < n && i < 4; i++)
-                    tracef(ci, JE("  copy buffer %llu（%llu バイト）+%llu → %llu（%llu バイト）+%llu・%llu バイト", "  copy buffer %llu (%llu bytes) +%llu -> %llu (%llu bytes) +%llu, %llu bytes"), (unsigned long long) sid,
+                    tracef(ci, "  copy buffer %llu (%llu bytes) +%llu -> %llu (%llu bytes) +%llu, %llu bytes", (unsigned long long) sid,
                            (unsigned long long) (se ? se->size : 0), (unsigned long long) rg[i].srcOffset, (unsigned long long) did,
                            (unsigned long long) (de ? de->size : 0), (unsigned long long) rg[i].dstOffset, (unsigned long long) rg[i].size);
             }
@@ -3595,7 +3588,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             uint64_t off = vr_ru64(r), sz = vr_ru64(r);
             uint32_t data = vr_ru32(r);
             RP_AB(bid, off);
-            tracef(ci, JE("  fill buffer %llu +%llu・%llu バイト", "  fill buffer %llu +%llu, %llu bytes"), (unsigned long long) bid, (unsigned long long) off, (unsigned long long) sz);
+            tracef(ci, "  fill buffer %llu +%llu, %llu bytes", (unsigned long long) bid, (unsigned long long) off, (unsigned long long) sz);
             if (!rp_guard_on() || (b && !(off & 3) && (sz == VK_WHOLE_SIZE || (sz && !(sz & 3))) && rp_range_ok(op, bid, off, sz)))
                 vkCmdFillBuffer(cb, b, off, sz, data);
         } break;
@@ -3707,7 +3700,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
                 vkCmdBeginRenderPass(cb, &bi, (VkSubpassContents) contents);
                 rp_off = 0;
             } else {
-                vlog(JE("render pass を始めない（%s が無い）。中の命令も飛ばす", "Not starting the render pass (no %s). Skipping the commands inside too"), bi.renderPass ? "framebuffer" : "render pass");
+                vlog("Not starting the render pass (no %s). Skipping the commands inside too", bi.renderPass ? "framebuffer" : "render pass");
                 rp_off = 1;
             }
             if (cv != cv16) free(cv);
@@ -3911,7 +3904,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             ri.pColorAttachments = ca;
             if (vr_ru32(r)) { read_rendering_att(r, &da, ci); ri.pDepthAttachment = &da; }
             if (vr_ru32(r)) { read_rendering_att(r, &sa, ci); ri.pStencilAttachment = &sa; }
-            tracef(ci, JE("  begin rendering 色 %u・depth %s・stencil %s", "  begin rendering color %u, depth %s, stencil %s"), nc, ri.pDepthAttachment ? JE("あり", "yes") : JE("なし", "no"), ri.pStencilAttachment ? JE("あり", "yes") : JE("なし", "no"));
+            tracef(ci, "  begin rendering color %u, depth %s, stencil %s", nc, ri.pDepthAttachment ? "yes" : "no", ri.pStencilAttachment ? "yes" : "no");
             if (!r->bad && vkCmdBeginRendering) vkCmdBeginRendering(cb, &ri);
         } break;
         case VR_CMD_END_RENDERING:
@@ -3975,7 +3968,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             di.pBufferMemoryBarriers = bb;
             di.imageMemoryBarrierCount = nik;
             di.pImageMemoryBarriers = ib;
-            tracef(ci, JE("  barrier2 memory %u・buffer %u・image %u", "  barrier2 memory %u, buffer %u, image %u"), nm, nb, ni);
+            tracef(ci, "  barrier2 memory %u, buffer %u, image %u", nm, nb, ni);
             if (!r->bad && vkCmdPipelineBarrier2) vkCmdPipelineBarrier2(cb, &di);
             free(mb);
             free(bb);
@@ -4128,9 +4121,9 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
                 use_accel(ci, sid);
                 use_accel(ci, did);
             }
-            tracef(ci, JE("  acceleration structure を作る %u 個", "  creating %u acceleration structures"), n);
+            tracef(ci, "  creating %u acceleration structures", n);
             if (ok && !r->bad && n) vkCmdBuildAccelerationStructuresKHR(cb, n, bi, (const VkAccelerationStructureBuildRangeInfoKHR *const *) rg);
-            else if (!r->bad) vlog(JE("acceleration structure の build：作る先（作り直すなら元も）が無いので飛ばした", "acceleration structure build: skipped because the destination (or the source for a rebuild) is missing"));
+            else if (!r->bad) vlog("acceleration structure build: skipped because the destination (or the source for a rebuild) is missing");
             for (uint32_t i = 0; i < n; i++) { free((void *) bi[i].pGeometries); free(rg[i]); }
             free(bi);
             free(rg);
@@ -4144,7 +4137,7 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             use_accel(ci, sid);
             use_accel(ci, did);
             if (!r->bad && cp.src && cp.dst) vkCmdCopyAccelerationStructureKHR(cb, &cp);
-            else if (!r->bad) vlog(JE("acceleration structure の写し：元か先が無いので飛ばした", "acceleration structure copy: skipped because the source or destination is missing"));
+            else if (!r->bad) vlog("acceleration structure copy: skipped because the source or destination is missing");
         } break;
         case VR_CMD_WRITE_ACCEL_PROPS: {
             uint32_t n = vr_ru32(r);
@@ -4162,15 +4155,15 @@ static void replay(VkCommandBuffer cb, vr_rd *r, cbinfo *ci) {
             VkQueryPool qp = OBJ(VkQueryPool, vr_ru64(r));
             uint32_t first = vr_ru32(r);
             if (ok && qp && !r->bad && n) vkCmdWriteAccelerationStructuresPropertiesKHR(cb, n, as, qt, qp, first);
-            else if (!r->bad) vlog(JE("acceleration structure の大きさの query：acceleration structure か pool が無いので飛ばした", "acceleration structure size query: skipped because the acceleration structure or pool is missing"));
+            else if (!r->bad) vlog("acceleration structure size query: skipped because the acceleration structure or pool is missing");
             free(as);
         } break;
         default:
-            vlog(JE("知らない記録の命令 %u", "Unknown recorded command %u"), op);
+            vlog("Unknown recorded command %u", op);
             r->bad = 1;
         }
     }
-    if (skipped) vlog(JE("描き方か計算の仕方がつながっていない（または頂点・index・indirect の buffer が空）ので、draw・dispatch を %u 回飛ばした", "The pipeline is not bound (or a vertex, index or indirect buffer is empty), so %u draws/dispatches were skipped"), skipped);
+    if (skipped) vlog("The pipeline is not bound (or a vertex, index or indirect buffer is empty), so %u draws/dispatches were skipped", skipped);
 #undef SET_GATE
 }
 
@@ -4341,7 +4334,7 @@ static VkImageView dummy_iview(VkDevice d) {
         vkDestroyCommandPool(d, pool, NULL);
     }
     g_dummy_iview = v;
-    vlog(JE("空の画像の代わりを作った", "Created a stand-in for an empty image"));
+    vlog("Created a stand-in for an empty image");
     return v;
 }
 
@@ -4437,7 +4430,7 @@ static VkImageView dummy_iview_typed(VkDevice d, uint32_t vt, VkFormat want, int
         vkDestroyCommandPool(d, pool, NULL);
     }
     g_tdummy[g_ntdummy++] = t;
-    vlog(JE("ffhang：空の画像の代わりを作った（見え方の種類 %u・形式 %d・storage %d・頼まれた形式 %d）", "ffhang: created a stand-in for an empty image (view type %u, format %d, storage %d, requested format %d)"), vt, (int) f, storage, (int) want);
+    vlog("ffhang: created a stand-in for an empty image (view type %u, format %d, storage %d, requested format %d)", vt, (int) f, storage, (int) want);
     return t.v;
 }
 
@@ -4453,7 +4446,7 @@ static VkBufferView dummy_bview(VkDevice d) {
     if (vkAllocateMemory(d, &ai, NULL, &g_dummy_tb_mem) != VK_SUCCESS || vkBindBufferMemory(d, g_dummy_tb, g_dummy_tb_mem, 0) != VK_SUCCESS) return VK_NULL_HANDLE;
     VkBufferViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, .buffer = g_dummy_tb, .format = VK_FORMAT_R32_UINT, .range = VK_WHOLE_SIZE };
     if (vkCreateBufferView(d, &vc, NULL, &g_dummy_bview) != VK_SUCCESS) { g_dummy_bview = VK_NULL_HANDLE; return VK_NULL_HANDLE; }
-    vlog(JE("空の texel buffer の代わりを作った", "Created a stand-in for an empty texel buffer"));
+    vlog("Created a stand-in for an empty texel buffer");
     return g_dummy_bview;
 }
 
@@ -4478,7 +4471,7 @@ static VkBuffer dummy_vb(void) {
     vkBindBufferMemory(g_dev, b, m, 0);
     g_dummy_vb = b;
     g_dummy_mem = m;
-    vlog(JE("空の頂点バッファの代わりを作った", "Created a stand-in for an empty vertex buffer"));
+    vlog("Created a stand-in for an empty vertex buffer");
     return b;
 }
 
@@ -4504,7 +4497,7 @@ static VkBuffer dummy_sink(VkDevice d) {
     if (vkAllocateMemory(d, &ai, NULL, &m) != VK_SUCCESS) { vkDestroyBuffer(d, b, NULL); return VK_NULL_HANDLE; }
     vkBindBufferMemory(d, b, m, 0);
     g_sink_buf = b; g_sink_mem = m; g_sink_dev = d; g_sink_bview = VK_NULL_HANDLE;
-    vlog(JE("ffhang：空の storage の書き込み先を別に作った（VKR_HANG_SEPDUMMY）", "ffhang: made a separate write target for an empty storage (VKR_HANG_SEPDUMMY)"));
+    vlog("ffhang: made a separate write target for an empty storage (VKR_HANG_SEPDUMMY)");
     return b;
 }
 static VkBufferView dummy_sink_bview(VkDevice d) {
@@ -4520,7 +4513,7 @@ static VkBufferView dummy_sink_bview(VkDevice d) {
 static void dummy_dirty_check(const char *why) {
     static int nlog;
     static size_t last_nz;
-    { static unsigned k; if ((++k % 4) == 0) vlog(JE("ffhang：空の代わりの数 texel %d・画像 %d・buffer %d・型つき画像 %d・型が分からない画像 %d（%s）", "ffhang: stand-in counts texel %d, image %d, buffer %d, typed image %d, unknown-type image %d (%s)"), g_hang_subst[0], g_hang_subst[1], g_hang_subst[2], g_hang_subst[3], g_hang_subst[4], why); }
+    { static unsigned k; if ((++k % 4) == 0) vlog("ffhang: stand-in counts texel %d, image %d, buffer %d, typed image %d, unknown-type image %d (%s)", g_hang_subst[0], g_hang_subst[1], g_hang_subst[2], g_hang_subst[3], g_hang_subst[4], why); }
     if (!g_dummy_vb || !g_dummy_mem || !g_dev || nlog >= 40) return;
     void *p = NULL;
     if (vkMapMemory(g_dev, g_dummy_mem, 0, VK_WHOLE_SIZE, 0, &p) != VK_SUCCESS || !p) return;
@@ -4531,7 +4524,7 @@ static void dummy_dirty_check(const char *why) {
     vkUnmapMemory(g_dev, g_dummy_mem);
     if (nz != last_nz) {
         nlog++;
-        vlog(JE("ffhang：0 の代わりの buffer（1 MiB）の 0 でない 4 バイト %zu 個（最初は %zu バイト目の 0x%08x）・%s", "ffhang: %zu non-zero 4-byte values in the zero stand-in buffer (1 MiB) (first at byte %zu, 0x%08x), %s"), nz, first == (size_t) -1 ? 0 : first, fv, why);
+        vlog("ffhang: %zu non-zero 4-byte values in the zero stand-in buffer (1 MiB) (first at byte %zu, 0x%08x), %s", nz, first == (size_t) -1 ? 0 : first, fv, why);
         last_nz = nz;
     }
 }
@@ -4759,7 +4752,7 @@ static void jw_loop(void) {
             if (!j->f[i]) continue;
             VkResult x = vkWaitForFences(j->d[i], 1, &j->f[i], VK_TRUE, UINT64_MAX);
             if (x != VK_SUCCESS) {
-                vlog(JE("JPEG の糸：出した仕事を待てない (%d)", "JPEG thread: cannot wait for the submitted work (%d)"), x);
+                vlog("JPEG thread: cannot wait for the submitted work (%d)", x);
                 if (x < 0) r = x;
             }
         }
@@ -4821,9 +4814,8 @@ static void jw_loop(void) {
         g_jw.lat_ms += t4 - j->t_req;
         g_jw.bytes += blen;
         if (++g_jw.frames % 100 == 0) {
-            vlog(JE("JPEG（別の糸%s）：%llu コマ・GPU を待つ %.1f ms・写す %.1f ms・縮める %.1f ms・頼みから返事まで %.1f ms・主の糸の受け付け %.2f ms・主の糸が待った %.1f ms・平均 %.1f KB（1 コマあたり）・熱 %d",
-                    "JPEG (separate thread%s): %llu frames, GPU wait %.1f ms, copy %.1f ms, compress %.1f ms, request to reply %.1f ms, main-thread intake %.2f ms, main thread waited %.1f ms, average %.1f KB per frame, thermal %d"),
-                 g_jw.pframes ? JE("・先送り", ", deferred") : "", (unsigned long long) g_jw.frames, g_jw.gpu_ms / 100, g_jw.copy_ms / 100, g_jw.enc_ms / 100,
+            vlog("JPEG (separate thread%s): %llu frames, GPU wait %.1f ms, copy %.1f ms, compress %.1f ms, request to reply %.1f ms, main-thread intake %.2f ms, main thread waited %.1f ms, average %.1f KB per frame, thermal %d",
+                 g_jw.pframes ? ", deferred" : "", (unsigned long long) g_jw.frames, g_jw.gpu_ms / 100, g_jw.copy_ms / 100, g_jw.enc_ms / 100,
                  g_jw.lat_ms / 100, g_jw.req_ms / 100, g_jw.main_ms / 100, g_jw.bytes / 1024.0 / 100, g_thermal);
             g_jw.gpu_ms = g_jw.copy_ms = g_jw.enc_ms = g_jw.lat_ms = g_jw.main_ms = g_jw.req_ms = 0;
             g_jw.bytes = g_jw.pframes = 0;
@@ -4863,7 +4855,7 @@ static int jw_start(void) {
     g_jw.started = pthread_create(&t, NULL, jw_thread, NULL) == 0 ? 1 : -1;
     if (g_jw.started > 0) pthread_detach(t);
 #endif
-    if (g_jw.started < 0) vlog(JE("JPEG の糸を起こせないので、主の糸で縮める", "Cannot start the JPEG thread, so compressing on the main thread"));
+    if (g_jw.started < 0) vlog("Cannot start the JPEG thread, so compressing on the main thread");
     return g_jw.started > 0;
 }
 
@@ -4949,8 +4941,7 @@ static void jw_reset(void) {
     g_jw.frames = g_jw.bytes = g_jw.pframes = 0;
     g_jw.gpu_ms = g_jw.copy_ms = g_jw.enc_ms = g_jw.lat_ms = g_jw.main_ms = g_jw.req_ms = 0;
     if (g_jw.reqs)
-        vlog(JE("この接続：JPEG を別の糸で %llu コマ・主の糸が待った：返事の前 %llu 回 %.0f ms・書き換えの前 %llu 回 %.0f ms・fence を放す前 %llu 回 %.0f ms・並びが満ちた %llu 回 %.0f ms",
-                "This connection: JPEG on a separate thread %llu frames, main thread waited: before replies %llu times %.0f ms, before overwrites %llu times %.0f ms, before releasing fences %llu times %.0f ms, queue full %llu times %.0f ms"),
+        vlog("This connection: JPEG on a separate thread %llu frames, main thread waited: before replies %llu times %.0f ms, before overwrites %llu times %.0f ms, before releasing fences %llu times %.0f ms, queue full %llu times %.0f ms",
              (unsigned long long) g_jw.reqs, (unsigned long long) g_jw.w_flush, g_jw.ms_flush, (unsigned long long) g_jw.w_mem, g_jw.ms_mem,
              (unsigned long long) g_jw.w_forget, g_jw.ms_forget, (unsigned long long) g_jw.w_room, g_jw.ms_room);
     g_jw.reqs = g_jw.w_flush = g_jw.w_mem = g_jw.w_forget = g_jw.w_room = 0;
@@ -5160,7 +5151,7 @@ static void *vid_open(uint32_t ew, uint32_t eh, uint32_t kbps, uint32_t fps, uin
                 }
                 if (e->t && mf_setup(e, kbps, fps, gop)) got = e;
                 else {
-                    vlog(JE("H.264 のエンコーダ %s は使えない", "H.264 encoder %s cannot be used"), e->name[0] ? e->name : "?");
+                    vlog("H.264 encoder %s cannot be used", e->name[0] ? e->name : "?");
                     mf_free(e);
                 }
             }
@@ -5169,7 +5160,7 @@ static void *vid_open(uint32_t ew, uint32_t eh, uint32_t kbps, uint32_t fps, uin
         if (act) CoTaskMemFree(act);
     }
     if (got)
-        vlog(JE("H.264 のエンコーダ：%s（%s）・%u x %u・%u kbps・%u コマ/秒・キーフレームは %u コマごと", "H.264 encoder: %s (%s), %u x %u, %u kbps, %u fps, keyframe every %u frames"), got->name, got->hw ? "GPU" : JE("ソフト", "software"),
+        vlog("H.264 encoder: %s (%s), %u x %u, %u kbps, %u fps, keyframe every %u frames", got->name, got->hw ? "GPU" : "software",
              ew, eh, kbps, fps, gop);
     return got;
 }
@@ -5245,7 +5236,7 @@ static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32
     if (!com) { CoInitializeEx(NULL, COINIT_MULTITHREADED); com = 1; }
     int ok = mf_encode(e, px, w, h, stride, bgra, idx, key, out, iskey);
     // GPU の物が出さなくなったら、この先はソフトの物にする（作り直しは呼んだ側がする）
-    if (!ok && e->hw && !g_vid_hw_bad) { g_vid_hw_bad = 1; vlog(JE("GPU の H.264 エンコーダ %s が出さない。この先はソフトの物を使う", "The GPU H.264 encoder %s produced no output. Using the software one from now on"), e->name); }
+    if (!ok && e->hw && !g_vid_hw_bad) { g_vid_hw_bad = 1; vlog("The GPU H.264 encoder %s produced no output. Using the software one from now on", e->name); }
     return ok;
 }
 
@@ -5333,7 +5324,7 @@ static void *vid_open(uint32_t ew, uint32_t eh, uint32_t kbps, uint32_t fps, uin
     OSStatus st = VTCompressionSessionCreate(NULL, iw, ih, kCMVideoCodecType_H264, spec, attrs, NULL, vt_done, e, &e->s);
     CFRelease(attrs); CFRelease(ios); CFRelease(nh); CFRelease(nw); CFRelease(npf); CFRelease(spec);
     if (st != noErr || !e->s) {
-        vlog(JE("H.264 のエンコーダを作れない（%d）", "Cannot create the H.264 encoder (%d)"), (int) st);
+        vlog("Cannot create the H.264 encoder (%d)", (int) st);
         free(e);
         return NULL;
     }
@@ -5347,7 +5338,7 @@ static void *vid_open(uint32_t ew, uint32_t eh, uint32_t kbps, uint32_t fps, uin
     vt_num(e->s, kVTCompressionPropertyKey_ExpectedFrameRate, (int32_t) fps);
     vt_num(e->s, kVTCompressionPropertyKey_MaxKeyFrameInterval, (int32_t) gop);
     VTCompressionSessionPrepareToEncodeFrames(e->s);
-    vlog(JE("H.264 のエンコーダ：VideoToolbox・%u x %u・%u kbps・%u コマ/秒・キーフレームは %u コマごと", "H.264 encoder: VideoToolbox, %u x %u, %u kbps, %u fps, keyframe every %u frames"), ew, eh, kbps, fps, gop);
+    vlog("H.264 encoder: VideoToolbox, %u x %u, %u kbps, %u fps, keyframe every %u frames", ew, eh, kbps, fps, gop);
     return e;
 }
 
@@ -5406,7 +5397,7 @@ static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32
     if (opt) CFRelease(opt);
     CVPixelBufferRelease(pb);
     if (st != noErr || e->err != noErr) {
-        vlog(JE("H.264 に縮められない（%d・%d）", "Cannot compress to H.264 (%d, %d)"), (int) st, (int) e->err);
+        vlog("Cannot compress to H.264 (%d, %d)", (int) st, (int) e->err);
         return 0;
     }
     // 落とされたら空のまま返し、次をキーフレームにする（ドライバは空のコマを飛ばす）
@@ -5504,7 +5495,7 @@ static void mc_cfg_from_format(mc_enc *e) {
 static void mc_free(mc_enc *e) {
     if (!e) return;
     if (e->broken && e->c) {
-        vlog(JE("H.264 のエンコーダ %s は動かなかったので、閉じずに捨てる", "H.264 encoder %s did not work; abandoning it without stop/delete"), e->name);
+        vlog("H.264 encoder %s did not work; abandoning it without stop/delete", e->name);
         e->c = NULL;
     }
     if (e->c) {
@@ -5575,11 +5566,11 @@ static void *vid_open(uint32_t ew, uint32_t eh, uint32_t kbps, uint32_t fps, uin
         if (ok) e->cand = i;
     }
     if (!ok) {
-        vlog(JE("H.264 のエンコーダを作れない（MediaCodec）", "Cannot create the H.264 encoder (MediaCodec)"));
+        vlog("Cannot create the H.264 encoder (MediaCodec)");
         free(e);
         return NULL;
     }
-    vlog(JE("H.264 のエンコーダ：MediaCodec %s・%u x %u（入力の行 %u・面の高さ %u）・%u kbps・%u コマ/秒・キーフレームは %u コマごと", "H.264 encoder: MediaCodec %s, %u x %u (input stride %u, slice height %u), %u kbps, %u fps, keyframe every %u frames"), e->name, ew, eh, e->stride, e->slice,
+    vlog("H.264 encoder: MediaCodec %s, %u x %u (input stride %u, slice height %u), %u kbps, %u fps, keyframe every %u frames", e->name, ew, eh, e->stride, e->slice,
          kbps, fps, gop);
     return e;
 }
@@ -5589,12 +5580,12 @@ static void vid_close(void *p) { mc_free((mc_enc *) p); }
 static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride, int bgra, uint64_t idx, int key, vr_buf *out, int *iskey) {
     mc_enc *e = (mc_enc *) p;
     ssize_t ii = AMediaCodec_dequeueInputBuffer(e->c, 500000);
-    if (ii < 0) { vlog(JE("H.264 の入力の席が空かない（%d）", "No free H.264 input slot (%d)"), (int) ii); mc_mark_bad(e->cand); e->broken = 1; return 0; }
+    if (ii < 0) { vlog("No free H.264 input slot (%d)", (int) ii); mc_mark_bad(e->cand); e->broken = 1; return 0; }
     size_t cap = 0;
     uint8_t *ib = AMediaCodec_getInputBuffer(e->c, (size_t) ii, &cap);
     const size_t ysz = (size_t) e->stride * e->slice, total = ysz + (size_t) e->stride * e->eh / 2;
     if (!ib || cap < total) {
-        vlog(JE("H.264 の入力バッファが小さい（%zu < %zu）", "The H.264 input buffer is too small (%zu < %zu)"), cap, total);
+        vlog("The H.264 input buffer is too small (%zu < %zu)", cap, total);
         AMediaCodec_queueInputBuffer(e->c, (size_t) ii, 0, 0, 0, 0);
         return 0;
     }
@@ -5632,7 +5623,7 @@ static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32
                 static int klog; // 最初の 2 枚のキーフレームだけ、SPS・PPS をどこから付けたかを記録に出す
                 if (iskey_now && klog < 2) {
                     klog++;
-                    vlog(JE("H.264 のキーフレーム：SPS %s・%zu バイト", "H.264 keyframe: SPS %s, %zu bytes"), has7 ? JE("はエンコーダ自身が付けた", "added by the encoder itself") : e->cfgn ? JE("を付け足した", "added by the receiver") : JE("が無い", "missing"), n);
+                    vlog("H.264 keyframe: SPS %s, %zu bytes", has7 ? "added by the encoder itself" : e->cfgn ? "added by the receiver" : "missing", n);
                 }
                 mc_put_annexb(out, d, n);
                 got = 1;
@@ -5642,7 +5633,7 @@ static int vid_encode(void *p, const uint8_t *px, uint32_t w, uint32_t h, uint32
     }
     // 出てこなかったときは落とされたことにして、空のまま返し、次をキーフレームにする（ドライバは空のコマを飛ばす）。
     // 最初のコマが出ないなら、このエンコーダは動かない。次の候補にする
-    if (!got && idx == 0) { vlog(JE("H.264 の最初のコマが %.0f ms たっても出ない（%s）", "No first H.264 frame after %.0f ms (%s)"), t_ms() - t0, e->name); mc_mark_bad(e->cand); e->broken = 1; return 0; }
+    if (!got && idx == 0) { vlog("No first H.264 frame after %.0f ms (%s)", t_ms() - t0, e->name); mc_mark_bad(e->cand); e->broken = 1; return 0; }
     e->force_key = !got;
     *iskey = iskey_now;
     return 1;
@@ -5690,7 +5681,7 @@ static int vid_probe_timed(double limit_ms) {
     int done = __atomic_load_n(&j->done, __ATOMIC_SEQ_CST), r = done ? __atomic_load_n(&j->r, __ATOMIC_SEQ_CST) : 0;
     if (!done) {
         int c = __atomic_load_n(&g_mc_trying, __ATOMIC_SEQ_CST);
-        vlog(JE("H.264 の試しが %.0f ms で終わらない。この候補（%d）を捨てて次へ", "H.264 probe did not finish within %.0f ms; abandoning candidate %d"), limit_ms, c);
+        vlog("H.264 probe did not finish within %.0f ms; abandoning candidate %d", limit_ms, c);
         mc_mark_bad(c);
     }
     if (__atomic_sub_fetch(&j->refs, 1, __ATOMIC_SEQ_CST) == 0) free(j);
@@ -5705,7 +5696,7 @@ static int vid_probe(void) {
         if (r == 1) return 1;
         if (r < 0) break;
     }
-    vlog(JE("H.264：試しの 1 コマが縮められなかった。H.264 は名乗らない", "H.264: the test frame could not be compressed. Not advertising H.264"));
+    vlog("H.264: the test frame could not be compressed. Not advertising H.264");
     return 0;
 }
 
@@ -5756,7 +5747,7 @@ static struct venc *venc_get(uint64_t stream, uint32_t w, uint32_t h, uint32_t k
         }
         void *e = vid_open((w + 1) & ~1u, (h + 1) & ~1u, kbps, fps, gop);
         if (!e) return NULL;
-        vlog(JE("H.264 のエンコーダを作るのに %.0f ms（その間、窓の絵は止まる）", "Creating the H.264 encoder took %.0f ms (the window picture is paused meanwhile)"), t_ms() - now);
+        vlog("Creating the H.264 encoder took %.0f ms (the window picture is paused meanwhile)", t_ms() - now);
         spare->stream = stream, spare->n = 0, spare->w = w, spare->h = h, spare->kbps = kbps, spare->fps = fps, spare->gop = gop, spare->e = e;
         hit = spare;
     }
@@ -5785,7 +5776,7 @@ static int h264_frame(const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride
         if (ub && g_upscale(px, w, h, stride, ub, dw, dh, dw * 4)) {
             px = ub, w = dw, h = dh, stride = dw * 4;
             ums += t_ms() - tu;
-            if (++un % 100 == 0) { vlog(JE("MetalFX で広げた：%u x %u・1 コマ %.1f ms（100 コマの平均）", "Upscaled with MetalFX: %u x %u, %.1f ms per frame (average of 100 frames)"), dw, dh, ums / 100); ums = 0; }
+            if (++un % 100 == 0) { vlog("Upscaled with MetalFX: %u x %u, %.1f ms per frame (average of 100 frames)", dw, dh, ums / 100); ums = 0; }
         }
     }
     const size_t at = out->n;
@@ -5965,7 +5956,7 @@ static int vh_reset(void) {
 static void vid_reset(void) {
     vh_reset();
     if (g_vhs.reqs)
-        vlog(JE("この接続：H.264 を遅らせて写した %llu 回（写した %llu・捨てた %llu・書き換えの前に写した %llu・列があふれた %llu）・GPU を待つ %.0f ms・前のコマを待つ %.0f ms", "This connection: H.264 delayed copy %llu times (copied %llu, dropped %llu, copied before overwrite %llu, queue overflowed %llu), GPU wait %.0f ms, previous-frame wait %.0f ms"),
+        vlog("This connection: H.264 delayed copy %llu times (copied %llu, dropped %llu, copied before overwrite %llu, queue overflowed %llu), GPU wait %.0f ms, previous-frame wait %.0f ms",
              (unsigned long long) g_vhs.reqs, (unsigned long long) g_vhs.started, (unsigned long long) g_vhs.dropped, (unsigned long long) g_vhs.forced,
              (unsigned long long) g_vhs.overflow, g_vhs.wait_ms, g_vhs.join_ms);
     memset(&g_vhs, 0, sizeof g_vhs);
@@ -6064,7 +6055,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             uint64_t ok = avail > (768ull << 20) ? (uint64_t) avail - (768ull << 20) : 0;
             for (uint32_t i = 0; i < m.memoryHeapCount; i++)
                 if (m.memoryHeaps[i].size > ok) m.memoryHeaps[i].size = ok;
-            vlog(JE("使ってよいメモリ %llu MB（iOS がいま許す %llu MB から余裕を引いた）", "Usable memory %llu MB (what iOS allows now, %llu MB, minus a margin)"), (unsigned long long) (ok >> 20), (unsigned long long) (avail >> 20));
+            vlog("Usable memory %llu MB (what iOS allows now, %llu MB, minus a margin)", (unsigned long long) (ok >> 20), (unsigned long long) (avail >> 20));
         }
 #endif
         alias_mem_props(&m);
@@ -6190,7 +6181,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             VkPhysicalDeviceFeatures m = feats;
             like_ios_mask(&m);
             if (memcmp(&m, &feats, sizeof m)) {
-                vlog(JE("iPhone のふり：iPhone に無い機能を有効にしようとしたので断る", "Pretending to be an iPhone: refusing a request to enable a feature the iPhone does not have"));
+                vlog("Pretending to be an iPhone: refusing a request to enable a feature the iPhone does not have");
                 return reply(s, VK_ERROR_FEATURE_NOT_PRESENT);
             }
         }
@@ -6256,12 +6247,12 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             if (like_ios()) {
                 // iPhone に持たない鎖の機能（multiview で geometry shader を使う印）。代役の GPU は許すので、ここで断るの印を入れる
                 for (uint32_t i = 0; i < nc && i < 32; i++) if (like_ios_mgs(blocks[i], 0)) {
-                    vlog(JE("iPhone のふり：multiview で geometry shader を使う印が 1 の装置は作らない", "Pretending to be an iPhone: refusing a device with multiviewGeometryShader enabled"));
+                    vlog("Pretending to be an iPhone: refusing a device with multiviewGeometryShader enabled");
                     missing = 1;
                 }
             }
             if (missing) {
-                vlog(JE("装置を作る：GPU が持たない機能を頼まれたので断る（VK_ERROR_FEATURE_NOT_PRESENT）", "Creating device: refusing a request for a feature the GPU does not have (VK_ERROR_FEATURE_NOT_PRESENT)"));
+                vlog("Creating device: refusing a request for a feature the GPU does not have (VK_ERROR_FEATURE_NOT_PRESENT)");
                 for (uint32_t i = 0; i < nc && i < 32; i++) free(blocks[i]);
                 return reply(s, VK_ERROR_FEATURE_NOT_PRESENT);
             }
@@ -6271,9 +6262,9 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             r2.robustBufferAccess2 = r2.robustImageAccess2 = VK_TRUE;
             feats.robustBufferAccess = VK_TRUE;
             if (!has_f) { has_f = 1; }
-            vlog(JE("ffhang：robustBufferAccess2・robustImageAccess2 を有効にする（VKR_HANG_ROBUST2）", "ffhang: enabling robustBufferAccess2 and robustImageAccess2 (VKR_HANG_ROBUST2)"));
+            vlog("ffhang: enabling robustBufferAccess2 and robustImageAccess2 (VKR_HANG_ROBUST2)");
         }
-        vlog(JE("ffhang：装置の robustBufferAccess %u（DXVK が頼んだ値）", "ffhang: device robustBufferAccess %u (the value DXVK asked for)"), (unsigned) feats.robustBufferAccess);
+        vlog("ffhang: device robustBufferAccess %u (the value DXVK asked for)", (unsigned) feats.robustBufferAccess);
         // 調べ用（ffhang2・代役だけ）：VKR_LIKE_IOS_NOROBUST=1 で、名乗りはそのままに、範囲の外の読み書きの守りを GPU で有効にしない。
         // iPhone の MoltenVK は robustBufferAccess と robustImageAccess を「ある」と答えるが、Metal は buffer の範囲を確かめない。
         // 代役の GPU は本当に確かめるので、範囲の外の読みが 0 になり、iPhone で起きることが起きない。その違いを消す
@@ -6289,7 +6280,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 } else if (b->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT)
                     ((VkPhysicalDevicePipelineRobustnessFeaturesEXT *) b)->pipelineRobustness = VK_FALSE;
             }
-            vlog(JE("ffhang2：iPhone のふり：範囲の外の守りを GPU で有効にしない（VKR_LIKE_IOS_NOROBUST）", "ffhang2: pretending to be an iPhone: not enabling out-of-range protection on the GPU (VKR_LIKE_IOS_NOROBUST)"));
+            vlog("ffhang2: pretending to be an iPhone: not enabling out-of-range protection on the GPU (VKR_LIKE_IOS_NOROBUST)");
         }
         if (g_nulldesc_gpu || r2.robustBufferAccess2) {
             int has = 0;
@@ -6314,7 +6305,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 jp_reset();
                 vid_reset();
                 helpers_free(g_dev);
-                vlog(JE("装置をもう 1 つ作った（前の装置も残す）", "Created one more device (keeping the previous one)"));
+                vlog("Created one more device (keeping the previous one)");
             }
             g_dev = dev;
         }
@@ -6349,7 +6340,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             g_dev = other;
         }
         dev_free(h, 0);
-        vlog(JE("装置を 1 つ消した（ほかの装置は残す）", "Removed one device (keeping the others)"));
+        vlog("Removed one device (keeping the others)");
         return 1;
     }
     case VR_GET_QUEUE: {
@@ -6391,12 +6382,12 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         }
         if (op == VR_CREATE_BUFFER_NR) {
             if (res != VK_SUCCESS)
-                vlog(JE("buffer を作れない (%d)・%llu MB・使い道 0x%x（返事を待たずに作った物。PC には伝わらない）", "Cannot create the buffer (%d), %llu MB, usage 0x%x (created without a reply, so the PC does not know)"),
+                vlog("Cannot create the buffer (%d), %llu MB, usage 0x%x (created without a reply, so the PC does not know)",
                      res, (unsigned long long) (bci.size >> 20), bci.usage);
             return 1;
         }
         if (res != VK_SUCCESS)
-            vlog(JE("buffer を作れない (%d)・%llu MB・使い道 0x%x", "Cannot create the buffer (%d), %llu MB, usage 0x%x"), res, (unsigned long long) (bci.size >> 20), bci.usage);
+            vlog("Cannot create the buffer (%d), %llu MB, usage 0x%x", res, (unsigned long long) (bci.size >> 20), bci.usage);
         vr_put(&g_out, &req, sizeof req);
         return reply(s, res);
     }
@@ -6424,7 +6415,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         {
             size_t avail = os_proc_available_memory();
             if (mai.allocationSize + (256ull << 20) > (uint64_t) avail) {
-                vlog(JE("メモリ %llu MB は確保しない（iOS がいま許すのは %llu MB）", "Not allocating %llu MB of memory (iOS allows only %llu MB now)"), (unsigned long long) (mai.allocationSize >> 20), (unsigned long long) (avail >> 20));
+                vlog("Not allocating %llu MB of memory (iOS allows only %llu MB now)", (unsigned long long) (mai.allocationSize >> 20), (unsigned long long) (avail >> 20));
                 return reply(s, VK_ERROR_OUT_OF_DEVICE_MEMORY);
             }
         }
@@ -6434,7 +6425,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             VkPhysicalDeviceMemoryProperties mp0;
             vkGetPhysicalDeviceMemoryProperties(g_pd, &mp0);
             if (!d || mai.memoryTypeIndex >= mp0.memoryTypeCount) {
-                vlog(JE("メモリを確保しない：装置が無いか、種類の番号 %u が範囲の外（種類は %u 個）", "Not allocating memory: no device, or memory type %u is out of range (%u types)"),
+                vlog("Not allocating memory: no device, or memory type %u is out of range (%u types)",
                      mai.memoryTypeIndex, mp0.memoryTypeCount);
                 return reply(s, VK_ERROR_OUT_OF_DEVICE_MEMORY);
             }
@@ -6455,7 +6446,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 if (mr == VK_SUCCESS && p) find(id)->map = p;
                 else {
                     // 写せないメモリは、PC からの書き込みが全部捨てられる。放して「足りない」と答える（前は黙って続け、中身の無いまま GPU が使っていた）
-                    vlog(JE("CPU から見えるメモリ %llu MB を写せない (%d)。放して「足りない」と答える", "Cannot map %llu MB of host-visible memory (%d). Freeing it and answering out of memory"),
+                    vlog("Cannot map %llu MB of host-visible memory (%d). Freeing it and answering out of memory",
                          (unsigned long long) (mai.allocationSize >> 20), mr);
                     del(id);
                     vkFreeMemory(d, m, NULL);
@@ -6489,7 +6480,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         {
             VkResult br = vkBindBufferMemory(d, b, m, boff);
             if (br == VK_SUCCESS) { if (be) be->fl |= EF_BOUND; }
-            else vlog(JE("buffer %llu をメモリ %llu に結べなかった (%d)。この buffer を使う命令は飛ばす", "Could not bind buffer %llu to memory %llu (%d). Commands that use this buffer will be skipped"), (unsigned long long) bid, (unsigned long long) mid, (int) br);
+            else vlog("Could not bind buffer %llu to memory %llu (%d). Commands that use this buffer will be skipped", (unsigned long long) bid, (unsigned long long) mid, (int) br);
         }
         return 1;
     }
@@ -6530,7 +6521,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         if (e && e->map && d && off <= e->size && n <= e->size - off) {
             memcpy((uint8_t *) e->map + off, d, n);
             if (e->last) memcpy(e->last + off, d, n);
-        } else vlog(JE("範囲の外への書き込みを捨てた（%llu + %u）", "Dropped a write out of range (%llu + %u)"), (unsigned long long) off, n);
+        } else vlog("Dropped a write out of range (%llu + %u)", (unsigned long long) off, n);
         g_bst.memw++;
         return 1;
     }
@@ -6571,7 +6562,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                     uint32_t len;
                     const void *d = vr_rbytes(r, &len);
                     if (d && off <= e0->size && len <= e0->size - off) gw_add(e0, off, d, len);
-                    else vlog(JE("範囲の外への書き込みを捨てた（%llu + %u）", "Dropped a write out of range (%llu + %u)"), (unsigned long long) off, len);
+                    else vlog("Dropped a write out of range (%llu + %u)", (unsigned long long) off, len);
                 }
                 gw_end(e0);
                 g_bst.spans_msgs++;
@@ -6589,7 +6580,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             if (e && e->map && d && off <= e->size && len <= e->size - off) {
                 memcpy((uint8_t *) e->map + off, d, len);
                 if (e->last) memcpy(e->last + off, d, len);
-            } else vlog(JE("範囲の外への書き込みを捨てた（%llu + %u）", "Dropped a write out of range (%llu + %u)"), (unsigned long long) off, len);
+            } else vlog("Dropped a write out of range (%llu + %u)", (unsigned long long) off, len);
         }
         g_bst.spans_msgs++;
         g_bst.spans += n;
@@ -6617,12 +6608,12 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         ent *e = find(mid);
         uint64_t need = blob ? pc_blob_bytes(blob, n) : 0;
         if (!e || !e->map || !need || off > e->size || need > e->size - off) {
-            vlog(JE("縮めた書き込みを捨てた（%llu + %llu・中身 %zu バイト）", "Dropped a compressed write (%llu + %llu, payload %zu bytes)"), (unsigned long long) off, (unsigned long long) need, n);
+            vlog("Dropped a compressed write (%llu + %llu, payload %zu bytes)", (unsigned long long) off, (unsigned long long) need, n);
             return 1;
         }
         double t0 = t_ms();
         const char *err = "";
-        if (pc_decode(blob, n, (uint8_t *) e->map + off, &err)) vlog(JE("縮めた書き込みをほどけない（%s）。この範囲の中身はでたらめになる", "Cannot decode a compressed write (%s). The contents of this range will be garbage"), pc_err_text(err));
+        if (pc_decode(blob, n, (uint8_t *) e->map + off, &err)) vlog("Cannot decode a compressed write (%s). The contents of this range will be garbage", pc_err_text(err));
         else if (e->last) memcpy(e->last + off, (uint8_t *) e->map + off, (size_t) need);
         g_pcs.n++;
         g_pcs.in += n;
@@ -6674,7 +6665,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         pv_store(g_out.p + before, g_out.n - before); // アプリの画面に出す最新の 1 枚
         g_frames_total++;
         if (++jn % 100 == 0)
-            vlog(JE("JPEG：%llu コマ・GPU を待つ %.1f ms・縮める %.1f ms・平均 %.1f KB（1 コマあたり）・熱 %d", "JPEG: %llu frames, GPU wait %.1f ms, compress %.1f ms, average %.1f KB per frame, thermal %d"), (unsigned long long) jn,
+            vlog("JPEG: %llu frames, GPU wait %.1f ms, compress %.1f ms, average %.1f KB per frame, thermal %d", (unsigned long long) jn,
                  jt_wait / 100, jt_enc / 100, jbytes / 1024.0 / 100, g_thermal), jt_wait = jt_enc = 0, jbytes = 0;
         return reply(s, 0);
 #else
@@ -6714,7 +6705,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         if (!jp_start((const uint8_t *) e->map + off)) return reply(s, VK_ERROR_OUT_OF_HOST_MEMORY);
         g_frames_total++;
         if (++jpn % 100 == 0)
-            vlog(JE("JPEG（先送り）：%llu コマ・GPU を待つ %.1f ms・前のコマを待つ %.1f ms・縮める %.1f ms（後ろで）・平均 %.1f KB（1 コマあたり）・熱 %d", "JPEG (deferred): %llu frames, GPU wait %.1f ms, previous-frame wait %.1f ms, compress %.1f ms (in the background), average %.1f KB per frame, thermal %d"),
+            vlog("JPEG (deferred): %llu frames, GPU wait %.1f ms, previous-frame wait %.1f ms, compress %.1f ms (in the background), average %.1f KB per frame, thermal %d",
                  (unsigned long long) jpn, jp_wait / 100, jp_join_ms / 100, jp_enc / 100, jpbytes / 1024.0 / 100, g_thermal),
                 jp_wait = jp_join_ms = jp_enc = 0, jpbytes = 0;
         return reply(s, 0);
@@ -6766,7 +6757,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 vkeys += f & 1;
                 g_frames_total++;
                 if (++vn % 100 == 0)
-                    vlog(JE("H.264（遅らせて写す）：%llu コマ・頼みで待つ %.1f ms・平均 %.1f KB・キーフレーム %llu 枚（100 コマあたり）", "H.264 (delayed copy): %llu frames, wait for requests %.1f ms, average %.1f KB, %llu keyframes (per 100 frames)"),
+                    vlog("H.264 (delayed copy): %llu frames, wait for requests %.1f ms, average %.1f KB, %llu keyframes (per 100 frames)",
                          (unsigned long long) vn, vt_wait / 100, vbytes / 1024.0 / 100, (unsigned long long) vkeys),
                         vt_wait = vt_join_ms = vt_enc = 0, vbytes = vkeys = 0;
             }
@@ -6816,7 +6807,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             vkeys += f & 1;
             g_frames_total++;
             if (++vn % 100 == 0)
-                vlog(JE("H.264：%llu コマ・GPU を待つ %.1f ms・前のコマを待つ %.1f ms・縮める %.1f ms・平均 %.1f KB・キーフレーム %llu 枚（100 コマあたり）", "H.264: %llu frames, GPU wait %.1f ms, previous-frame wait %.1f ms, compress %.1f ms, average %.1f KB, %llu keyframes (per 100 frames)"),
+                vlog("H.264: %llu frames, GPU wait %.1f ms, previous-frame wait %.1f ms, compress %.1f ms, average %.1f KB, %llu keyframes (per 100 frames)",
                      (unsigned long long) vn, vt_wait / 100, vt_join_ms / 100, vt_enc / 100, vbytes / 1024.0 / 100, (unsigned long long) vkeys),
                     vt_wait = vt_join_ms = vt_enc = 0, vbytes = vkeys = 0;
         }
@@ -6898,7 +6889,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             n_mod++;
             if (arr4096 && ptr_uni) n_ubo64k++;
             if (rt_vec4 || (ptr_sb && 0)) n_ssbo_rt++;
-            if ((n_mod % 200) == 0 || n_mod == 50) vlog(JE("ffhang：shader module %u 個・64 KiB の cbuffer を uniform（Block）で宣言 %u 個・storage（BufferBlock）で宣言 %u 個", "ffhang: %u shader modules, %u declare a 64 KiB cbuffer as uniform (Block), %u as storage (BufferBlock)"), n_mod, n_ubo64k, n_ssbo_rt);
+            if ((n_mod % 200) == 0 || n_mod == 50) vlog("ffhang: %u shader modules, %u declare a 64 KiB cbuffer as uniform (Block), %u as storage (BufferBlock)", n_mod, n_ubo64k, n_ssbo_rt);
         }
         VkShaderModuleCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = n, .pCode = code };
         VkShaderModule m;
@@ -6940,7 +6931,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkDescriptorSetLayout l;
         VkResult res = vkCreateDescriptorSetLayout(d, &ci, NULL, &l);
         if (res == VK_SUCCESS) put(id, (uint64_t) l, K_DSL);
-        else vlog(JE("descriptor set の形を作れない (%d)", "Cannot create the descriptor set layout (%d)"), res);
+        else vlog("Cannot create the descriptor set layout (%d)", res);
         free(b);
         free(bf);
         return 1;
@@ -6979,8 +6970,8 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             if (sl[i]) continue;
             if (!empty) {
                 VkDescriptorSetLayoutCreateInfo ec = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-                if (vkCreateDescriptorSetLayout(d, &ec, NULL, &empty) != VK_SUCCESS) { vlog(JE("pipeline layout：空の set layout を作れない。作らない", "pipeline layout: cannot create an empty set layout. Not creating it")); return 1; }
-                vlog(JE("pipeline layout：無い set layout を中身の無い物で埋めた", "pipeline layout: filled the missing set layouts with empty ones"));
+                if (vkCreateDescriptorSetLayout(d, &ec, NULL, &empty) != VK_SUCCESS) { vlog("pipeline layout: cannot create an empty set layout. Not creating it"); return 1; }
+                vlog("pipeline layout: filled the missing set layouts with empty ones");
             }
             sl[i] = empty;
         }
@@ -7021,7 +7012,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, .requiredSubgroupSize = req_subgroup };
         if (req_subgroup) ci.stage.pNext = &rs;
         if (!d || !ci.stage.module || !ci.layout || r->bad) {
-            vlog(JE("compute pipeline の装置・shader module・layout のどれかが無い。作らない", "compute pipeline: the device, shader module, or layout is missing. Not creating it"));
+            vlog("compute pipeline: the device, shader module, or layout is missing. Not creating it");
             return reply(s, VK_ERROR_INITIALIZATION_FAILED);
         }
         VkPipeline p;
@@ -7029,7 +7020,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkResult res = vkCreateComputePipelines(d, pc_for(d), 1, &ci, NULL, &p);
         pc_made(d, t_ms() - tpc);
         if (res == VK_SUCCESS) { put(id, (uint64_t) p, K_PIPELINE); note_pipe_sets(id, lid); }
-        else vlog(JE("compute pipeline を作れない (%d)", "Cannot create the compute pipeline (%d)"), res);
+        else vlog("Cannot create the compute pipeline (%d)", res);
         return reply(s, res);
     }
     case VR_DESTROY_PIPELINE: {
@@ -7092,7 +7083,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                                                                       .descriptorSetCount = 1, .pDescriptorCounts = vcount ? &vcount[i] : NULL };
             if (vcount) ai.pNext = &vai;
             VkDescriptorSet ds;
-            if (!d || !pool || !l) { vlog(JE("descriptor set：装置・pool・layout のどれかが無いので取らない", "descriptor set: the device, pool, or layout is missing, so not allocating")); continue; }
+            if (!d || !pool || !l) { vlog("descriptor set: the device, pool, or layout is missing, so not allocating"); continue; }
             VkResult res = vkAllocateDescriptorSets(d, &ai, &ds);
             if (res == VK_SUCCESS) {
                 put(id, (uint64_t) ds, K_DSET);
@@ -7116,7 +7107,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                         if (x && x->n < x->cap) x->ids[x->n++] = id;
                     }
                 }
-            } else vlog(JE("descriptor set を取れない (%d)", "Cannot allocate the descriptor set (%d)"), res);
+            } else vlog("Cannot allocate the descriptor set (%d)", res);
         }
         free(vcount);
         return 1;
@@ -7153,15 +7144,15 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                     for (uint32_t j = 0; j < g_fl[q].nsnap; j++) {
                         ent *oe = find(g_fl[q].snap[j]);
                         if (g_fl[q].snap[j] != sid && oe && (VkDescriptorSet) (uintptr_t) oe->h == hs) {
-                            vlog(JE("取りこぼし（実物）：set %llu の実物は、%d 番目の仕事では set %llu として使われている（%s）", "Missed sync (real): the real set %llu is used by job #%d as set %llu (%s)"), (unsigned long long) sid, q,
-                                 (unsigned long long) g_fl[q].snap[j], vkGetFenceStatus(fl_dev(&g_fl[q]), g_fl[q].f) == VK_SUCCESS ? JE("もう終わっている", "already finished") : JE("まだ走っている", "still running"));
+                            vlog("Missed sync (real): the real set %llu is used by job #%d as set %llu (%s)", (unsigned long long) sid, q,
+                                 (unsigned long long) g_fl[q].snap[j], vkGetFenceStatus(fl_dev(&g_fl[q]), g_fl[q].f) == VK_SUCCESS ? "already finished" : "still running");
                             break;
                         }
                     }
                 if (k2 > k1) {
                     VkResult st = vkGetFenceStatus(fl_dev(&g_fl[k2]), g_fl[k2].f);
-                    vlog(JE("取りこぼし：set %llu を書き換える。今の判定は %d 番目まで待つが、submit の時点では %d 番目（%s）が使っていた。その command buffer：%llu", "Missed sync: rewriting set %llu. The current check waits up to job #%d, but at submit time job #%d (%s) was using it. Its command buffer: %llu"),
-                         (unsigned long long) sid, k1, k2, st == VK_SUCCESS ? JE("もう終わっている", "already finished") : JE("まだ走っている", "still running"),
+                    vlog("Missed sync: rewriting set %llu. The current check waits up to job #%d, but at submit time job #%d (%s) was using it. Its command buffer: %llu",
+                         (unsigned long long) sid, k1, k2, st == VK_SUCCESS ? "already finished" : "still running",
                          (unsigned long long) (g_fl[k2].ncb ? g_fl[k2].cbs[0] : 0));
                 }
             }
@@ -7181,7 +7172,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 for (uint32_t k = 0; k < w.descriptorCount; k++) {
                     uint64_t vid = vr_ru64(r);
                     tv[k] = OBJ(VkBufferView, vid);
-                    if (!tv[k] && !g_nulldesc_gpu) { tv[k] = sepdummy_on() && w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? dummy_sink_bview(d) : VK_NULL_HANDLE; if (!tv[k]) tv[k] = dummy_bview(d); if (g_hang_subst[0]++ < 5) vlog(JE("ffhang：空の texel buffer（種類 %d・binding %u）を代わりに", "ffhang: stand-in for an empty texel buffer (type %d, binding %u)"), (int) w.descriptorType, w.dstBinding + k); } // 空の見え方は代わりの物に
+                    if (!tv[k] && !g_nulldesc_gpu) { tv[k] = sepdummy_on() && w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ? dummy_sink_bview(d) : VK_NULL_HANDLE; if (!tv[k]) tv[k] = dummy_bview(d); if (g_hang_subst[0]++ < 5) vlog("ffhang: stand-in for an empty texel buffer (type %d, binding %u)", (int) w.descriptorType, w.dstBinding + k); } // 空の見え方は代わりの物に
                     ent *ve = find(vid);
                     if (se && ve && ve->aux) idlist_add(&se->list, ve->aux); // 見え方の aux はもとの buffer
                 }
@@ -7217,7 +7208,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                                                        .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                                                        .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = VK_LOD_CLAMP_NONE };
                             if (vkCreateSampler(d, &sc, NULL, &g_dummy_smp) != VK_SUCCESS) g_dummy_smp = VK_NULL_HANDLE;
-                            vlog(JE("空の sampler が届いたので、代わりの sampler を入れる（ドライバの取りこぼし）", "An empty sampler arrived, so a stand-in sampler is used (driver miss)"));
+                            vlog("An empty sampler arrived, so a stand-in sampler is used (driver miss)");
                         }
                         ii[k].sampler = g_dummy_smp;
                     }
@@ -7234,13 +7225,13 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                     if (!ii[k].imageView && !g_nulldesc_gpu && w.descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER) {
                         vlearn *vl = viewfix_on() && se ? vlearn_at(se->size, vkey, 0) : NULL;
                         ii[k].imageView = vl ? dummy_iview_typed(d, vl->vt, (VkFormat) vl->fmt, w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) : VK_NULL_HANDLE;
-                        if (vl && g_hang_subst[3]++ < 20) vlog(JE("ffhang：空の画像（種類 %d・binding %u）を見え方の種類 %u・形式 %u の代わりに", "ffhang: stand-in for an empty image (type %d, binding %u) with view type %u, format %u"), (int) w.descriptorType, w.dstBinding + k, vl->vt, vl->fmt);
-                        if (!vl && viewfix_on() && g_hang_subst[4]++ < 20) vlog(JE("ffhang：空の画像（種類 %d・binding %u）は前の見え方が分からない。2D RGBA8 の代わりに", "ffhang: an empty image (type %d, binding %u) has an unknown previous view. Using 2D RGBA8 as the stand-in"), (int) w.descriptorType, w.dstBinding + k);
+                        if (vl && g_hang_subst[3]++ < 20) vlog("ffhang: stand-in for an empty image (type %d, binding %u) with view type %u, format %u", (int) w.descriptorType, w.dstBinding + k, vl->vt, vl->fmt);
+                        if (!vl && viewfix_on() && g_hang_subst[4]++ < 20) vlog("ffhang: an empty image (type %d, binding %u) has an unknown previous view. Using 2D RGBA8 as the stand-in", (int) w.descriptorType, w.dstBinding + k);
                         if (!ii[k].imageView && sepdummy_on() && w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                             ii[k].imageView = dummy_iview_typed(d, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, 1); // 書ける代わりは読む代わりと別
                         if (!ii[k].imageView) ii[k].imageView = dummy_iview(d);
                         ii[k].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                        if (g_hang_subst[1]++ < 20) vlog(JE("ffhang：空の画像（種類 %d・binding %u・layout %d）を 2D RGBA8 の代わりに", "ffhang: stand-in 2D RGBA8 for an empty image (type %d, binding %u, layout %d)"), (int) w.descriptorType, w.dstBinding + k, (int) ii[k].imageLayout);
+                        if (g_hang_subst[1]++ < 20) vlog("ffhang: stand-in 2D RGBA8 for an empty image (type %d, binding %u, layout %d)", (int) w.descriptorType, w.dstBinding + k, (int) ii[k].imageLayout);
                     }
                     if (se && vid) idlist_add(&se->list, vid); // 見え方の aux はもとの画像のメモリ
                 }
@@ -7261,7 +7252,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 if (dbg_on()) {
                     ent *be = find(bid);
                     char t[160];
-                    int tn = snprintf(t, sizeof t, JE(" b%u=%llu（%llu）+%llu/%lld", " b%u=%llu (%llu)+%llu/%lld"), w.dstBinding + k, (unsigned long long) bid,
+                    int tn = snprintf(t, sizeof t, " b%u=%llu (%llu)+%llu/%lld", w.dstBinding + k, (unsigned long long) bid,
                                       (unsigned long long) (be ? be->size : 0), (unsigned long long) bi[k].offset,
                                       bi[k].range == VK_WHOLE_SIZE ? -1LL : (long long) bi[k].range);
                     vr_put(dset_of(sid), t, (size_t) tn);
@@ -7275,13 +7266,13 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                     bi[k].buffer = !ubo && sepdummy_on() && dummy_sink(d) ? dummy_sink(d) : dummy_vb(); // ffhang：書ける種類は別の書き込み先へ
                     bi[k].offset = 0;
                     bi[k].range = ubo ? 16384 : VK_WHOLE_SIZE; // uniform は仕様の下限の 16 KiB に収める
-                    if (g_hang_subst[2]++ < 10) vlog(JE("ffhang：空の buffer（種類 %d・binding %u）を代わりに", "ffhang: stand-in for an empty buffer (type %d, binding %u)"), (int) w.descriptorType, w.dstBinding + k);
+                    if (g_hang_subst[2]++ < 10) vlog("ffhang: stand-in for an empty buffer (type %d, binding %u)", (int) w.descriptorType, w.dstBinding + k);
                 }
             w.pBufferInfo = bi;
             if (w.dstSet) uds_add(&g_uds, d, &w, bi); else free(bi); // 取れなかった set（layout が無いなど）には書かない（NVIDIA は落ちる）
         }
         uds_flush(&g_uds, d, !r->bad);
-        { static unsigned nupd; if ((++nupd % 500) == 0) dummy_dirty_check(JE("descriptor の書き込み 500 回ごと", "every 500 descriptor writes")); }
+        { static unsigned nupd; if ((++nupd % 500) == 0) dummy_dirty_check("every 500 descriptor writes"); }
         return 1;
     }
     case VR_CREATE_COMMAND_POOL: {
@@ -7366,7 +7357,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             // begin・end が失敗したら、あとの submit が落ちる前に分かるよう 1 行書く。命令の並びが途中で壊れていたときも書く
             static unsigned nfail;
             if ((bgr != VK_SUCCESS || edr != VK_SUCCESS || sr.bad) && ++nfail <= 8)
-                vlog(JE("記録の再生で問題：command buffer %llu・begin %d・end %d・並びが壊れている %d（%u 回目）", "Problem replaying a recording: command buffer %llu, begin %d, end %d, broken stream %d (time %u)"),
+                vlog("Problem replaying a recording: command buffer %llu, begin %d, end %d, broken stream %d (time %u)",
                      (unsigned long long) cid, (int) bgr, (int) edr, (int) sr.bad, nfail);
         }
         g_st.record_ms += t_ms() - t0;
@@ -7431,7 +7422,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             uint64_t slice = left < 100000000ull ? left : 100000000ull;
             VkResult wr = vkWaitForFences(d, n < 64 ? n : 64, f, all, slice);
             if (wr != VK_TIMEOUT || slice == left) return reply(s, wr);
-            if (peer_gone(s)) { vlog(JE("fence を待つ間に PC が切れた", "The PC disconnected while waiting for a fence")); return 0; }
+            if (peer_gone(s)) { vlog("The PC disconnected while waiting for a fence"); return 0; }
         }
     }
     case VR_GET_FENCE_STATUS: {
@@ -7577,7 +7568,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             int k = -1;
             for (uint32_t i = 0; i < ncid; i++) { int q = last_with_cb(cids[i]); if (q > k) k = q; }
             if (k >= 0) {
-                if (vkr_check()) vlog(JE("submit %llu：まだ走っている command buffer をもう一度出そうとした（%d 番目まで待つ）", "submit %llu: tried to submit a command buffer that is still running again (waiting up to #%d)"), (unsigned long long) g_st.submits + 1, k);
+                if (vkr_check()) vlog("submit %llu: tried to submit a command buffer that is still running again (waiting up to #%d)", (unsigned long long) g_st.submits + 1, k);
                 drain_upto(k);
             }
         }
@@ -7603,7 +7594,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         if (g_nfl == 256) drain();
         if (g_nfl == 256) {
             // 合図を待つ仕事で一覧が埋まった。覚えきれないので、前のやり方で全部を待つ
-            vlog(JE("合図を待っている仕事が 256 本たまったので、全部を待つ", "256 jobs are waiting on signals, so waiting for all of them"));
+            vlog("256 jobs are waiting on signals, so waiting for all of them");
             for (int i = 0; i < g_nfl; i++) g_fl[i].tl_over = 1;
             drain();
         }
@@ -7619,7 +7610,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         if (dbg_on() && res == VK_SUCCESS) {
             VkResult w = vkQueueWaitIdle(q);
             if (w != VK_SUCCESS) {
-                vlog(JE("submit %llu で GPU を失った (%d)。command buffer %u 本", "Lost the GPU at submit %llu (%d). %u command buffers"), (unsigned long long) g_st.submits, w, ncid);
+                vlog("Lost the GPU at submit %llu (%d). %u command buffers", (unsigned long long) g_st.submits, w, ncid);
                 for (uint32_t k = 0; k < ncid; k++) {
                     vr_buf *t = trace_of(cids[k]);
                     printf("-- command buffer %llu\n%.*s", (unsigned long long) cids[k], (int) t->n, t->p ? (const char *) t->p : "");
@@ -7670,7 +7661,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
                 }
             watch_add(s, f, my_msg, qdev); // 頼まれていれば、終わったら見張りの糸から知らせる
         } else {
-            if (!g_err) vlog(JE("vkQueueSubmit 失敗 (%d)。この接続ではもう GPU を使えない", "vkQueueSubmit failed (%d). The GPU can no longer be used on this connection"), res);
+            if (!g_err) vlog("vkQueueSubmit failed (%d). The GPU can no longer be used on this connection", res);
             if (res < 0) g_err = res;
             if (real) vk_err_note(res);
             if (own) fpool_put(f, qdev);
@@ -7703,7 +7694,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             uint64_t slice = left < 100000000ull ? left : 100000000ull;
             wr = vkWaitSemaphores(d, &wi, slice);
             if (wr != VK_TIMEOUT || slice == left) break;
-            if (peer_gone(s)) { vlog(JE("semaphore を待つ間に PC が切れた", "The PC disconnected while waiting for a semaphore")); free(sm); free(v); return 0; }
+            if (peer_gone(s)) { vlog("The PC disconnected while waiting for a semaphore"); free(sm); free(v); return 0; }
         }
         free(sm);
         free(v);
@@ -7748,8 +7739,8 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         g_rx_ext = ext;
         g_watch.on = push;
         g_bg_code = (f & VR_OPT_BG_ERR) && (g_caps & VR_CAP_BG_ERR);
-        vlog(JE("返事の尾 %s・終わった submit の押し出し %s・後ろに回ったことを返事で伝える %s", "Reply tail %s, pushing finished submits %s, reporting the background in replies %s"),
-             ext ? JE("あり", "yes") : JE("なし", "no"), push ? JE("あり", "yes") : JE("なし", "no"), g_bg_code ? JE("あり", "yes") : JE("なし", "no"));
+        vlog("Reply tail %s, pushing finished submits %s, reporting the background in replies %s",
+             ext ? "yes" : "no", push ? "yes" : "no", g_bg_code ? "yes" : "no");
         return 1;
     }
     case VR_SET_MVK_CONFIG: {
@@ -7818,7 +7809,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         }
         if (op == VR_CREATE_IMAGE_NR) {
             if (res != VK_SUCCESS)
-                vlog(JE("image を作れない (%d)・%ux%u・形式 %d（返事を待たずに作った物。PC には伝わらない）", "Cannot create the image (%d), %ux%u, format %d (created without a reply, so the PC does not know)"),
+                vlog("Cannot create the image (%d), %ux%u, format %d (created without a reply, so the PC does not know)",
                      res, ci.extent.width, ci.extent.height, (int) ci.format);
             return 1;
         }
@@ -7858,7 +7849,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         {
             VkResult br = vkBindImageMemory(d, bim, bm, off);
             if (br == VK_SUCCESS) { if (ie) ie->fl |= EF_BOUND; }
-            else vlog(JE("image %llu をメモリ %llu に結べなかった (%d)。この image を使う命令は飛ばす", "Could not bind image %llu to memory %llu (%d). Commands that use this image will be skipped"), (unsigned long long) iid, (unsigned long long) mid, (int) br);
+            else vlog("Could not bind image %llu to memory %llu (%d). Commands that use this image will be skipped", (unsigned long long) iid, (unsigned long long) mid, (int) br);
         }
         return 1;
     }
@@ -7878,7 +7869,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             // 元の image が作れていない（返事を待たずに作って失敗した物など）。空のまま GPU のドライバに渡すと、受け手ごと落ちる（crash34）
             static unsigned nv;
             if (++nv <= 8 || (nv & (nv - 1)) == 0)
-                vlog(JE("image view を作らない：元の image %llu が無い（%u 回目）", "Not creating the image view: image %llu does not exist (time %u)"), (unsigned long long) iid, nv);
+                vlog("Not creating the image view: image %llu does not exist (time %u)", (unsigned long long) iid, nv);
             return 1;
         }
         VkResult res = vkCreateImageView(d, &ci, NULL, &v);
@@ -7888,7 +7879,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             if (ve && ie) ve->aux = ie->aux; // 見え方からも、もとの画像のメモリが分かるように
             if (ve) ve->size = ((uint64_t) ci.viewType << 32) | (uint32_t) ci.format; // ffhang：空の画像の代わりを同じ形で作るため
         } else {
-            vlog(JE("image view を作れない (%d)", "Cannot create the image view (%d)"), res);
+            vlog("Cannot create the image view (%d)", res);
         }
         return 1;
     }
@@ -7977,7 +7968,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkRenderPass rp;
         VkResult res = r->bad || !d ? VK_ERROR_INITIALIZATION_FAILED : vkCreateRenderPass(d, &ci, NULL, &rp);
         if (res == VK_SUCCESS) put(id, (uint64_t) rp, K_RPASS);
-        else vlog(JE("render pass を作れない (%d)", "Cannot create the render pass (%d)"), res);
+        else vlog("Cannot create the render pass (%d)", res);
         free(att); free(sub); free(refs); free(pres); free(dep);
         return 1;
     }
@@ -8008,7 +7999,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             if (miss || !ci.renderPass) {
                 static unsigned nf;
                 if (++nf <= 8 || (nf & (nf - 1)) == 0)
-                    vlog(JE("framebuffer を作らない：%s（%u 回目）", "Not creating the framebuffer: %s (time %u)"), ci.renderPass ? JE("image view が無い", "an image view is missing") : JE("render pass が無い", "the render pass is missing"), nf);
+                    vlog("Not creating the framebuffer: %s (time %u)", ci.renderPass ? "an image view is missing" : "the render pass is missing", nf);
                 free(v);
                 return 1;
             }
@@ -8019,7 +8010,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             ent *fe = find(id);
             for (uint32_t i = 0; i < ci.attachmentCount && i < 32 && fe; i++) idlist_add(&fe->list, vids[i]);
         } else {
-            vlog(JE("framebuffer を作れない (%d)", "Cannot create the framebuffer (%d)"), res);
+            vlog("Cannot create the framebuffer (%d)", res);
         }
         free(v);
         return 1;
@@ -8060,7 +8051,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         }
         for (uint32_t i = 0; i < nst; i++)
             if (!st[i].module) {
-                vlog(JE("shader module の無い段がある（段 0x%x）。pipeline を作らない", "A stage has no shader module (stage 0x%x). Not creating the pipeline"), st[i].stage);
+                vlog("A stage has no shader module (stage 0x%x). Not creating the pipeline", st[i].stage);
                 return reply(s, VK_ERROR_INITIALIZATION_FAILED);
             }
         ci.stageCount = nst;
@@ -8210,13 +8201,13 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         // iPhone のふり：iPhone が頂点に使えない形式の属性があれば、iPhone と同じく作らない
         for (uint32_t i = 0; like_ios() && ci.pVertexInputState && i < vi.vertexAttributeDescriptionCount; i++)
             if (like_ios_no_vertex(va[i].format)) {
-                vlog(JE("iPhone のふり：頂点の形式 %u は iPhone では頂点に使えないので pipeline を作らない", "Pretending to be an iPhone: vertex format %u cannot be used for vertices on an iPhone, so not creating the pipeline"), va[i].format);
+                vlog("Pretending to be an iPhone: vertex format %u cannot be used for vertices on an iPhone, so not creating the pipeline", va[i].format);
                 return reply(s, VK_ERROR_INITIALIZATION_FAILED);
             }
         if (like_ios() && !ci.pTessellationState)
             for (uint32_t i = 0; i < nst; i++)
                 if (st[i].stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT || st[i].stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT) {
-                    vlog(JE("iPhone のふり：テッセレーションの設定が無いので pipeline を作らない", "Pretending to be an iPhone: there is no tessellation state, so not creating the pipeline"));
+                    vlog("Pretending to be an iPhone: there is no tessellation state, so not creating the pipeline");
                     return reply(s, VK_ERROR_INITIALIZATION_FAILED);
                 }
         VkPipeline pp;
@@ -8224,7 +8215,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkResult res = r->bad ? VK_ERROR_INITIALIZATION_FAILED : vkCreateGraphicsPipelines(d, pc_for(d), 1, &ci, NULL, &pp);
         if (!r->bad) pc_made(d, t_ms() - tpc);
         if (res == VK_SUCCESS) { put(id, (uint64_t) pp, K_PIPELINE); note_pipe_sets(id, lid); }
-        else vlog(JE("graphics pipeline を作れない (%d)", "Cannot create the graphics pipeline (%d)"), res);
+        else vlog("Cannot create the graphics pipeline (%d)", res);
         return reply(s, res);
     }
     case VR_CREATE_SAMPLER: {
@@ -8235,7 +8226,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkSampler sm;
         VkResult res = vkCreateSampler(d, &ci, NULL, &sm);
         if (res == VK_SUCCESS) put(id, (uint64_t) sm, K_SAMPLER);
-        else vlog(JE("sampler を作れない (%d)", "Cannot create the sampler (%d)"), res);
+        else vlog("Cannot create the sampler (%d)", res);
         return 1;
     }
     case VR_DESTROY_SAMPLER: {
@@ -8361,7 +8352,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkRenderPass rp;
         VkResult res = r->bad || !vkCreateRenderPass2 ? VK_ERROR_INITIALIZATION_FAILED : vkCreateRenderPass2(d, &ci, NULL, &rp);
         if (res == VK_SUCCESS) put(id, (uint64_t) rp, K_RPASS);
-        else vlog(JE("render pass 2 を作れない (%d)", "Cannot create render pass 2 (%d)"), res);
+        else vlog("Cannot create render pass 2 (%d)", res);
         free(att); free(sub); free(dsr); free(refs); free(pres); free(dep); free(dmb);
         return 1;
     }
@@ -8375,7 +8366,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         VkQueryPool qp;
         VkResult res = vkCreateQueryPool(d, &ci, NULL, &qp);
         if (res == VK_SUCCESS) put(id, (uint64_t) qp, K_QPOOL);
-        else vlog(JE("query pool を作れない (%d)", "Cannot create the query pool (%d)"), res);
+        else vlog("Cannot create the query pool (%d)", res);
         return 1;
     }
     case VR_DESTROY_QUERY_POOL: {
@@ -8433,7 +8424,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         ci.type = (VkAccelerationStructureTypeKHR) vr_ru32(r);
         ci.createFlags = vr_ru32(r) & ~(uint32_t) VK_ACCELERATION_STRUCTURE_CREATE_DEVICE_ADDRESS_CAPTURE_REPLAY_BIT_KHR; // 名乗っていない
         if (!d || !ci.buffer || r->bad || !(g_caps & VR_CAP_RT)) {
-            vlog(JE("acceleration structure：装置・buffer のどれかが無いか、レイトレーシングを名乗っていない。作らない", "acceleration structure: the device or buffer is missing, or ray tracing is not advertised. Not creating it"));
+            vlog("acceleration structure: the device or buffer is missing, or ray tracing is not advertised. Not creating it");
             vr_u64(&g_out, 0);
             return reply(s, VK_ERROR_INITIALIZATION_FAILED);
         }
@@ -8445,7 +8436,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             find(id)->aux = bid; // 置き場の buffer（使うメモリの帳簿に使う）
             VkAccelerationStructureDeviceAddressInfoKHR ai = { .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, .accelerationStructure = as };
             addr = vkGetAccelerationStructureDeviceAddressKHR(d, &ai);
-        } else vlog(JE("acceleration structure を作れない (%d)", "Cannot create the acceleration structure (%d)"), res);
+        } else vlog("Cannot create the acceleration structure (%d)", res);
         vr_u64(&g_out, addr);
         return reply(s, res);
     }
@@ -8488,7 +8479,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         ci.offset = vr_ru64(r);
         ci.range = vr_ru64(r);
         // iPhone の GPU は texel buffer の見え方の始まりを 64 バイトに揃える必要がある（MoltenVK の答え）。ふりでは記録に出すだけ
-        if (like_ios() && ci.offset % 64) vlog(JE("iPhone のふり：64 バイトに揃っていない texel buffer の見え方（offset %llu）。iPhone では作れないかもしれない", "Pretending to be an iPhone: a texel buffer view not aligned to 64 bytes (offset %llu). An iPhone may not be able to create it"), (unsigned long long) ci.offset);
+        if (like_ios() && ci.offset % 64) vlog("Pretending to be an iPhone: a texel buffer view not aligned to 64 bytes (offset %llu). An iPhone may not be able to create it", (unsigned long long) ci.offset);
         VkBufferView v;
         VkResult res = r->bad ? VK_ERROR_INITIALIZATION_FAILED : vkCreateBufferView(d, &ci, NULL, &v);
         if (res == VK_SUCCESS) {
@@ -8496,7 +8487,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
             ent *ve = find(id);
             if (ve) ve->aux = bid; // descriptor に入ったとき、もとの buffer を使っていると分かるように
         } else {
-            vlog(JE("buffer view を作れない (%d)", "Cannot create the buffer view (%d)"), res);
+            vlog("Cannot create the buffer view (%d)", res);
         }
         return 1;
     }
@@ -8524,7 +8515,7 @@ static int handle(vr_sock s, uint32_t op, vr_rd *r) {
         return reply(s, 0);
     }
     }
-    vlog(JE("知らない命令 %u", "Unknown command %u"), op);
+    vlog("Unknown command %u", op);
     return 0;
 }
 
@@ -8571,7 +8562,7 @@ static void prof_tick(void) {
     double fr = g_pf.frames ? (double) g_pf.frames : 1.0, proc = 0, wait = 0;
     for (int i = 0; i < 128; i++) { proc += g_pf.ms[i] - g_pf.wait[i]; wait += g_pf.wait[i]; }
     char line[1200];
-    int at = snprintf(line, sizeof line, JE("主の糸（%.1f 秒・%llu コマ・%llu 通）：1 コマ %.1f ms＝PC を待つ %.1f・ほどく %.1f・処理 %.1f・GPU を待つ %.1f／処理の上位", "Main thread (%.1f s, %llu frames, %llu commands): per frame %.1f ms = waiting for the PC %.1f, decoding %.1f, processing %.1f, GPU wait %.1f / top processing"),
+    int at = snprintf(line, sizeof line, "Main thread (%.1f s, %llu frames, %llu commands): per frame %.1f ms = waiting for the PC %.1f, decoding %.1f, processing %.1f, GPU wait %.1f / top processing",
                       dt / 1000.0, (unsigned long long) g_pf.frames, (unsigned long long) g_pf.msgs, dt / fr, g_pf.idle / fr, g_pf.lz4 / fr, proc / fr, wait / fr);
     int used[128] = { 0 };
     for (int k = 0; k < 6; k++) {
@@ -8581,12 +8572,12 @@ static void prof_tick(void) {
         if (bi < 0 || g_pf.ms[bi] - g_pf.wait[bi] < 0.05 * fr) break;
         used[bi] = 1;
         const char *nm = op_short(bi);
-        if (nm) at += snprintf(line + at, sizeof line - at, " %s %.1f（%.0f 通）", nm, (g_pf.ms[bi] - g_pf.wait[bi]) / fr, (double) g_pf.n[bi] / fr);
-        else at += snprintf(line + at, sizeof line - at, " #%d %.1f（%.0f 通）", bi, (g_pf.ms[bi] - g_pf.wait[bi]) / fr, (double) g_pf.n[bi] / fr);
+        if (nm) at += snprintf(line + at, sizeof line - at, " %s %.1f (%.0f)", nm, (g_pf.ms[bi] - g_pf.wait[bi]) / fr, (double) g_pf.n[bi] / fr);
+        else at += snprintf(line + at, sizeof line - at, " #%d %.1f (%.0f)", bi, (g_pf.ms[bi] - g_pf.wait[bi]) / fr, (double) g_pf.n[bi] / fr);
         if (at >= (int) sizeof line - 200) break;
     }
     if (wait > 0.05 * fr) {
-        at += snprintf(line + at, sizeof line - at, JE("／GPU を待った所", " / GPU waits in"));
+        at += snprintf(line + at, sizeof line - at, " / GPU waits in");
         for (int i = 0; i < 128 && at < (int) sizeof line - 64; i++)
             if (g_pf.wait[i] > 0.05 * fr) {
                 const char *nm = op_short(i);
@@ -8611,9 +8602,9 @@ static void serve_client(vr_sock c) {
     // 前の接続のときに後ろに回った印は持ち越さない（いま後ろにいれば、submit の前に bg_gate が断る）
     g_bg_hit = 0;
     g_np_seen = 0;
-    if (g_paused) vlog(JE("アプリが前にいない（%s）。GPU の仕事は前に出てから", "The app is not in the foreground (%s). GPU work waits until it is in front"),
-                       g_paused == 1 ? JE("切り替えの途中", "inactive") : JE("後ろ", "background"));
-    if (g_guided) vlog(JE("アクセスガイド中", "Guided Access is on"));
+    if (g_paused) vlog("The app is not in the foreground (%s). GPU work waits until it is in front",
+                       g_paused == 1 ? "inactive" : "background");
+    if (g_guided) vlog("Guided Access is on");
     uint8_t *buf = NULL, *pk = NULL;
     size_t cap = 0, pcap = 0;
     for (;;) {
@@ -8630,12 +8621,12 @@ static void serve_client(vr_sock c) {
             uint32_t raw = 0;
             if (h[1] < 4) break;
             memcpy(&raw, buf, 4);
-            if (raw > (512u << 20)) { vlog(JE("縮めた命令が大きすぎる (%u)", "A compressed command is too large (%u)"), raw); break; }
+            if (raw > (512u << 20)) { vlog("A compressed command is too large (%u)", raw); break; }
             if (raw > pcap) { pcap = raw; pk = realloc(pk, pcap); }
             double tz = t_ms();
             int got = LZ4_decompress_safe((const char *) buf + 4, (char *) pk, (int) h[1] - 4, (int) raw);
             g_pf.lz4 += t_ms() - tz;
-            if (got != (int) raw) { vlog(JE("縮めた命令をほどけない (%d)", "Cannot decode a compressed command (%d)"), got); break; }
+            if (got != (int) raw) { vlog("Cannot decode a compressed command (%d)", got); break; }
             size_t pos = 0;
             int ok = 1;
             while (ok && pos + 8 <= raw) {
@@ -8673,15 +8664,15 @@ static void serve_client(vr_sock c) {
     free(buf);
     free(pk);
     if (g_st.submits)
-        vlog(JE("この接続：submit %llu 回 %.0f ms・記録 %llu 回 %.0f ms・GPU を待った %llu 回 %.0f ms・後ろで止めた %.0f ms", "This connection: submit %llu times %.0f ms, recording %llu times %.0f ms, GPU wait %llu times %.0f ms, blocked in the background %.0f ms"),
+        vlog("This connection: submit %llu times %.0f ms, recording %llu times %.0f ms, GPU wait %llu times %.0f ms, blocked in the background %.0f ms",
              (unsigned long long) g_st.submits, g_st.submit_ms, (unsigned long long) g_st.records, g_st.record_ms,
              (unsigned long long) g_st.waits, g_st.wait_ms, g_st.paused_ms);
     if (g_pcs.n)
-        vlog(JE("この接続：縮めた平面 %llu 回・%.1f MB を %.1f MB にほどいた（%.2f 倍）・ほどくのに %.0f ms（1 回 %.2f ms）", "This connection: decoded %llu compressed planes, %.1f MB to %.1f MB (x%.2f), decoding took %.0f ms (%.2f ms each)"), (unsigned long long) g_pcs.n,
+        vlog("This connection: decoded %llu compressed planes, %.1f MB to %.1f MB (x%.2f), decoding took %.0f ms (%.2f ms each)", (unsigned long long) g_pcs.n,
              g_pcs.in / 1e6, g_pcs.out / 1e6, g_pcs.in ? (double) g_pcs.out / (double) g_pcs.in : 0.0, g_pcs.ms, g_pcs.ms / (double) g_pcs.n);
     memset(&g_pcs, 0, sizeof g_pcs);
     if (g_bst.memw || g_bst.spans_msgs || g_bst.uds_msgs)
-        vlog(JE("この接続：書き込み 1 つずつ %llu 通・まとめて %llu 通（範囲 %llu）・descriptor の書き込み %llu 通（%llu 個・vkUpdateDescriptorSets %llu 回）", "This connection: writes one by one %llu, batched %llu (ranges %llu), descriptor writes %llu (%llu items, vkUpdateDescriptorSets %llu times)"),
+        vlog("This connection: writes one by one %llu, batched %llu (ranges %llu), descriptor writes %llu (%llu items, vkUpdateDescriptorSets %llu times)",
              (unsigned long long) g_bst.memw, (unsigned long long) g_bst.spans_msgs, (unsigned long long) g_bst.spans,
              (unsigned long long) g_bst.uds_msgs, (unsigned long long) g_bst.uds_writes, (unsigned long long) g_bst.uds_calls);
     memset(&g_bst, 0, sizeof g_bst);
@@ -8691,7 +8682,7 @@ static void serve_client(vr_sock c) {
         uint64_t tn = 0;
         double tms = 0, tw = 0;
         for (int i = 0; i < 128; i++) { tn += g_opt.n[i]; tms += g_opt.ms[i]; tw += g_opt.wait[i]; }
-        int at = snprintf(line, sizeof line, JE("命令の処理（主の糸・GPU を待った時間を除く）：全部 %llu 通 %.0f ms（待ち %.0f ms）・上位（番号:通:ms）", "Command processing (main thread, excluding GPU wait): total %llu commands %.0f ms (wait %.0f ms), top (index:count:ms)"), (unsigned long long) tn, tms - tw, tw);
+        int at = snprintf(line, sizeof line, "Command processing (main thread, excluding GPU wait): total %llu commands %.0f ms (wait %.0f ms), top (index:count:ms)", (unsigned long long) tn, tms - tw, tw);
         int used[128] = { 0 };
         for (int k = 0; k < 8; k++) {
             int bi = -1;
@@ -8707,7 +8698,7 @@ static void serve_client(vr_sock c) {
     }
     if (g_st.waits) {
         char line[400];
-        int at = snprintf(line, sizeof line, JE("GPU を待った命令（命令の番号:回数:ms）", "Commands that waited for the GPU (index:count:ms)"));
+        int at = snprintf(line, sizeof line, "Commands that waited for the GPU (index:count:ms)");
         for (int i = 0; i < 128 && at < (int) sizeof line - 24; i++)
             if (g_st.wait_by_op[i]) at += snprintf(line + at, sizeof line - at, " %d:%llu:%.0f", i, (unsigned long long) g_st.wait_by_op[i], g_st.wait_ms_by_op[i]);
         vlog("%s", line);
@@ -8721,7 +8712,7 @@ static void serve_one(vr_sock c, int remote) {
     serve_lock();
     g_cur_remote = remote;
     g_dbg_msgs = 0;
-    vlog(remote ? JE("つながった（インターネット共有の口）", "Connected (internet sharing port)") : JE("つながった", "Connected"));
+    vlog(remote ? "Connected (internet sharing port)" : "Connected");
     g_clients = 1;
     serve_client(c);
     g_clients = 0;
@@ -8736,30 +8727,30 @@ static void serve_one(vr_sock c, int remote) {
 #ifdef _WIN32
         // PC の代役（RTX）は、GPU を失うと同じプロセスでは Vulkan を作り直しても装置を作れない（-3 が続く）。
         // プロセスごと終わり、立て直しは外の台本に任せる
-        dummy_dirty_check(JE("GPU を失った時", "when the GPU was lost"));
-        vlog(JE("GPU を失ったので終わる（代役は立て直しが要る）", "Lost the GPU, so exiting (the receiver must be restarted)"));
+        dummy_dirty_check("when the GPU was lost");
+        vlog("Lost the GPU, so exiting (the receiver must be restarted)");
         exit(3);
 #endif
         // GPU を失ったあとは、同じ Vulkan のままだと次の装置が作れないことがある
-        vlog(JE("GPU を失ったので、Vulkan を作り直す", "Lost the GPU, so recreating Vulkan"));
+        vlog("Lost the GPU, so recreating Vulkan");
         dbg_stop();
         vkDestroyInstance(g_inst, NULL);
         g_inst = VK_NULL_HANDLE;
         g_lost = 0;
-        if (!vk_init()) vlog(JE("Vulkan を作り直せない", "Cannot recreate Vulkan"));
+        if (!vk_init()) vlog("Cannot recreate Vulkan");
     } else if (mvk_was) {
-        vlog(JE("MoltenVK の設定を元に戻すために、Vulkan を作り直す", "Recreating Vulkan to restore the default MoltenVK settings"));
+        vlog("Recreating Vulkan to restore the default MoltenVK settings");
         dbg_stop();
         vkDestroyInstance(g_inst, NULL);
         g_inst = VK_NULL_HANDLE;
-        if (!vk_init()) vlog(JE("Vulkan を作り直せない", "Cannot recreate Vulkan"));
+        if (!vk_init()) vlog("Cannot recreate Vulkan");
     }
 #ifdef _WIN32
     closesocket(c);
 #else
     close(c);
 #endif
-    vlog(JE("切れた", "Disconnected"));
+    vlog("Disconnected");
     serve_unlock();
 }
 
@@ -8796,7 +8787,7 @@ static void *extra_thread(void *p) {
         setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
         if (!g_token_ok || !vr_link_auth(c, g_token)) {
-            vlog(JE("インターネット共有の口：合言葉が無い・違うので断った", "Internet sharing port: refused because the token is missing or wrong"));
+            vlog("Internet sharing port: refused because the token is missing or wrong");
 #ifdef _WIN32
             closesocket(c);
 #else
@@ -8821,7 +8812,7 @@ int vkr_listen_extra(const char *host) {
             closesocket(old);
 #endif
             // Windows 以外は、待っている糸が 0.5 秒以内に気づいて口を閉じる（extra_thread）
-            vlog(JE("インターネット共有の口を閉じた", "Closed the internet sharing port"));
+            vlog("Closed the internet sharing port");
         }
         return 0;
     }
@@ -8837,7 +8828,7 @@ int vkr_listen_extra(const char *host) {
     if (bad_addr || bind(ls, (struct sockaddr *) &a, sizeof a) != 0 || listen(ls, 4) != 0) {
         char et[160];
         sock_err_text(bad_addr ? SOCK_EINVAL : sock_errno(), et, sizeof et);
-        vlog(JE("インターネット共有の口 %s:%d で待てない：%s", "Cannot listen on the internet sharing port %s:%d: %s"), host, g_main_port, et);
+        vlog("Cannot listen on the internet sharing port %s:%d: %s", host, g_main_port, et);
 #ifdef _WIN32
         closesocket(ls);
 #else
@@ -8863,11 +8854,11 @@ int vkr_listen_extra(const char *host) {
         close(ls);
         g_extra_ls = VR_BAD_SOCK;
         g_extra_host[0] = 0;
-        vlog(JE("インターネット共有の口：待つ糸を作れない", "Internet sharing port: cannot create the listener thread"));
+        vlog("Internet sharing port: cannot create the listener thread");
         return 1;
     }
 #endif
-    vlog(JE("インターネット共有の口：%s:%d でも待つ（合言葉つき）", "Internet sharing port: also listening on %s:%d (token required)"), host, g_main_port);
+    vlog("Internet sharing port: also listening on %s:%d (token required)", host, g_main_port);
     return 0;
 }
 
@@ -8949,7 +8940,7 @@ int vkr_hotspot_tick(int on, char *out, int cap) {
     int off = 0, r = 0;
     if (on != on_logged) {
         on_logged = on;
-        vlog(on ? JE("インターネット共有の口を探す：入", "Looking for the internet sharing port: on") : JE("インターネット共有の口を探す：切", "Looking for the internet sharing port: off"));
+        vlog(on ? "Looking for the internet sharing port: on" : "Looking for the internet sharing port: off");
     }
     if (on && !hs_pick(want, sizeof want, &off, seen, sizeof seen)) want[0] = 0;
     if (off) want[0] = 0;
@@ -8959,7 +8950,7 @@ int vkr_hotspot_tick(int on, char *out, int cap) {
         // 共有の口が無い間は、IPv4 の口の一覧が変わったときだけ記録に残す（どの名前・住所で見つからなかったかが分かる）
         none_logged = 1;
         snprintf(seen_logged, sizeof seen_logged, "%s", seen);
-        vlog(JE("インターネット共有の口が見つからない。いまの IPv4 の口：%s", "No internet sharing port found. Current IPv4 interfaces: %s"), seen[0] ? seen : "(none)");
+        vlog("No internet sharing port found. Current IPv4 interfaces: %s", seen[0] ? seen : "(none)");
     }
     if (strcmp(want, g_extra_host)) {
         if (!want[0]) {
@@ -9002,7 +8993,7 @@ static vr_sock tcp_listen(const char *host, int port) {
     vr_sock ls = socket(AF_INET, SOCK_STREAM, 0);
     if (ls == VR_BAD_SOCK) {
         sock_err_text(sock_errno(), et, sizeof et);
-        vlog(JE("%s:%d で待てない：%s（socket）", "Cannot listen on %s:%d: %s (socket)"), host, port, et);
+        vlog("Cannot listen on %s:%d: %s (socket)", host, port, et);
         return VR_BAD_SOCK;
     }
     int one = 1;
@@ -9011,13 +9002,13 @@ static vr_sock tcp_listen(const char *host, int port) {
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t) port);
     if (inet_pton(AF_INET, host, &a.sin_addr) != 1) {
-        vlog(JE("%s:%d で待てない：アドレスが読めない", "Cannot listen on %s:%d: the address cannot be read"), host, port);
+        vlog("Cannot listen on %s:%d: the address cannot be read", host, port);
         vr_close_sock(ls);
         return VR_BAD_SOCK;
     }
     if (bind(ls, (struct sockaddr *) &a, sizeof a) != 0 || listen(ls, 4) != 0) {
         sock_err_text(sock_errno(), et, sizeof et);
-        vlog(JE("%s:%d で待てない：%s", "Cannot listen on %s:%d: %s"), host, port, et);
+        vlog("Cannot listen on %s:%d: %s", host, port, et);
         vr_close_sock(ls);
         return VR_BAD_SOCK;
     }
@@ -9046,13 +9037,13 @@ static int unix_listen(const char *name) {
     socklen_t ul;
     char et[160];
     if (!unix_addr(name, &u, &ul)) {
-        vlog(JE("USB の口 localabstract:%s で待てない：名前が長すぎる", "Cannot listen on the USB socket localabstract:%s: the name is too long"), name);
+        vlog("Cannot listen on the USB socket localabstract:%s: the name is too long", name);
         return -1;
     }
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0 || bind(s, (struct sockaddr *) &u, ul) != 0 || listen(s, 4) != 0) {
         sock_err_text(errno, et, sizeof et);
-        vlog(JE("USB の口 localabstract:%s で待てない：%s", "Cannot listen on the USB socket localabstract:%s: %s"), name, et);
+        vlog("Cannot listen on the USB socket localabstract:%s: %s", name, et);
         if (s >= 0) close(s);
         return -1;
     }
@@ -9081,14 +9072,14 @@ static int recv_given(const char *name) {
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0) {
         sock_err_text(errno, et, sizeof et);
-        vlog(JE("アプリから口を受け取れない：%s（socket）", "Cannot receive the sockets from the app: %s (socket)"), et);
+        vlog("Cannot receive the sockets from the app: %s (socket)", et);
         return 0;
     }
     struct timeval to = { 5, 0 };
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);
     if (connect(s, (struct sockaddr *) &u, ul) != 0) {
         sock_err_text(errno, et, sizeof et);
-        vlog(JE("アプリから口を受け取れない：%s（connect）", "Cannot receive the sockets from the app: %s (connect)"), et);
+        vlog("Cannot receive the sockets from the app: %s (connect)", et);
         close(s);
         return 0;
     }
@@ -9127,7 +9118,7 @@ static int recv_given(const char *name) {
     p = strstr(msg, "unix=");
     if (p) sscanf(p + 5, "%99[^ \r\n]", uname);
     if (strncmp(msg, "PGPU-FDS ", 9) != 0) {
-        vlog(JE("アプリから口を受け取れない：知らない形（%.40s）", "Cannot receive the sockets from the app: unknown message (%.40s)"), msg);
+        vlog("Cannot receive the sockets from the app: unknown message (%.40s)", msg);
         for (int i = 0; i < nfd; i++) close(fds[i]);
         close(s);
         return 0;
@@ -9156,7 +9147,7 @@ static int recv_given(const char *name) {
         static const char reply[] = "OK\n";
         send(s, reply, sizeof reply - 1, MSG_NOSIGNAL);
     } else {
-        vlog(JE("アプリから口を受け取れない：届いた fd が待っている口ではない（%d 個）", "Cannot receive the sockets from the app: the received fds are not listening sockets (%d)"), nfd);
+        vlog("Cannot receive the sockets from the app: the received fds are not listening sockets (%d)", nfd);
     }
     close(s);
     return ok;
@@ -9174,7 +9165,7 @@ static void unix_accept_loop(int ls) {
         socklen_t l = sizeof cr;
         int uid = getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &l) == 0 ? (int) cr.uid : -1;
         if (uid != 2000 && uid != 0 && uid != (int) getuid()) {
-            vlog(JE("USB の口：adb ではない接続（uid %d）を断った。この端末のほかのアプリが接続しようとした", "USB socket: refused a connection that is not from adb (uid %d). Another app on this phone tried to connect"), uid);
+            vlog("USB socket: refused a connection that is not from adb (uid %d). Another app on this phone tried to connect", uid);
             close(c);
             continue;
         }
@@ -9200,7 +9191,7 @@ int vkr_serve(const char *host, int port) {
     if (g_given_tcp >= 0) port = g_given_port;
 #endif
     g_main_port = port; // 共有の網の口も同じ番号で待つ。Vulkan が起きるとすぐ vkr_hotspot_tick が開けるので、先に決める
-    if (!vk_init()) { vlog(JE("Vulkan を起動できない", "Cannot start Vulkan")); return 1; }
+    if (!vk_init()) { vlog("Cannot start Vulkan"); return 1; }
     if (g_extra_env) vkr_listen_extra(g_extra_env);
 #ifdef _WIN32
     WSADATA w;
@@ -9228,7 +9219,7 @@ int vkr_serve(const char *host, int port) {
             if (v <= 0 || v > 65535 || v == port) continue;
             ls = tcp_listen(host, (int) v);
             if (ls != VR_BAD_SOCK) {
-                vlog(JE("%d で待てないので、%ld で待つ", "Cannot listen on %d, so using %ld instead"), port, v);
+                vlog("Cannot listen on %d, so using %ld instead", port, v);
                 port = (int) v;
                 g_main_port = port;
             }
@@ -9243,20 +9234,20 @@ int vkr_serve(const char *host, int port) {
     bwl_start(); // 速さを測る口。別の糸で待つので、下の accept を邪魔しない
 #endif
     if (ls != VR_BAD_SOCK)
-        vlog(given ? JE("Vulkan の受け手：%s:%d で待っている（口はアプリが開けた）", "Vulkan receiver: listening on %s:%d (socket opened by the app)")
-                   : JE("Vulkan の受け手：%s:%d で待っている", "Vulkan receiver: listening on %s:%d"),
+        vlog(given ? "Vulkan receiver: listening on %s:%d (socket opened by the app)"
+                   : "Vulkan receiver: listening on %s:%d",
              host, port);
 #ifdef __ANDROID__
     if (uls >= 0) {
-        if (ls == VR_BAD_SOCK) vlog(JE("Vulkan の受け手：USB（localabstract:%s）だけで待っている", "Vulkan receiver: listening on USB only (localabstract:%s)"), g_unix_name);
-        else vlog(JE("Vulkan の受け手：USB（localabstract:%s）でも待っている", "Vulkan receiver: also listening on USB (localabstract:%s)"), g_unix_name);
+        if (ls == VR_BAD_SOCK) vlog("Vulkan receiver: listening on USB only (localabstract:%s)", g_unix_name);
+        else vlog("Vulkan receiver: also listening on USB (localabstract:%s)", g_unix_name);
         if (ls == VR_BAD_SOCK) {
             unix_accept_loop(uls); // 戻ってこない
             return 1;
         }
         pthread_t t;
         if (pthread_create(&t, NULL, unix_thread, (void *) (intptr_t) uls) == 0) pthread_detach(t);
-        else vlog(JE("USB の口の糸を作れない", "Cannot start the USB socket thread"));
+        else vlog("Cannot start the USB socket thread");
     }
 #endif
     int fails = 0;
@@ -9269,10 +9260,10 @@ int vkr_serve(const char *host, int port) {
             if (fails >= 20 && !given) {
                 char et[160];
                 sock_err_text(sock_errno(), et, sizeof et);
-                vlog(JE("待ち受けの口が使えない（%d 回続けて失敗・%s）。開け直す", "The listening socket stopped working (%d failures in a row, %s). Reopening it"), fails, et);
+                vlog("The listening socket stopped working (%d failures in a row, %s). Reopening it", fails, et);
                 vr_close_sock(ls);
                 while ((ls = tcp_listen(host, port)) == VR_BAD_SOCK) sleep_ms(2000);
-                vlog(JE("Vulkan の受け手：%s:%d で待ち直した", "Vulkan receiver: listening again on %s:%d"), host, port);
+                vlog("Vulkan receiver: listening again on %s:%d", host, port);
                 fails = 0;
             } else {
                 sleep_ms(50);
@@ -9321,12 +9312,12 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep) {
         return EXCEPTION_CONTINUE_SEARCH;
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
-    fprintf(stderr, JE("落ちた：例外 0x%08lx・命令 %u\n", "Crashed: exception 0x%08lx, command %u\n"), code, g_cur_op);
+    fprintf(stderr, "Crashed: exception 0x%08lx, command %u\n", code, g_cur_op);
     rp_dump_crash(); // 記録の再生の途中なら、いま処理していた vkCmd と直前の数個（crash34）
-    where(JE("場所", "location"), ep->ExceptionRecord->ExceptionAddress);
+    where("location", ep->ExceptionRecord->ExceptionAddress);
     void *fr[40];
     USHORT n = RtlCaptureStackBackTrace(0, 40, fr, NULL);
-    for (USHORT i = 0; i < n; i++) where(JE("  呼び出し元", "  caller"), fr[i]);
+    for (USHORT i = 0; i < n; i++) where("  caller", fr[i]);
     fflush(stderr);
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -9354,7 +9345,7 @@ static void *hs_ticker(void *p) {
     for (;;) {
         int r = vkr_hotspot_tick(1, now, sizeof now);
         if (r != 2 && strcmp(now, last)) {
-            vlog(JE("試験用：共有の網の口 %s", "Test: internet sharing network port %s"), now[0] ? now : JE("なし", "none"));
+            vlog("Test: internet sharing network port %s", now[0] ? now : "none");
             snprintf(last, sizeof last, "%s", now);
         }
         sleep_ms(1000);
@@ -9396,7 +9387,7 @@ static void and_where_pc(void *uc) {
 }
 static void and_crash(int sig, siginfo_t *si, void *uc) {
     char line[200];
-    int n = snprintf(line, sizeof line, lang_en() ? "Crashed: signal %d, command %u (code %d, address %p)\n" : "落ちた：合図 %d・命令 %u（code %d・アドレス %p）\n",
+    int n = snprintf(line, sizeof line, "Crashed: signal %d, command %u (code %d, address %p)\n",
                      sig, g_cur_op, si ? si->si_code : 0, si ? si->si_addr : NULL);
     if (n > 0) { ssize_t w = write(1, line, (size_t) n); (void) w; }
     __android_log_print(ANDROID_LOG_ERROR, "iphone-rpc-vk", "%s", line);
@@ -9435,7 +9426,7 @@ static void and_crash_init(void) {
         }
         fclose(f);
     }
-    vlog(JE("端末のメモリ：全部 %lld MB・残り %lld MB・受け手の oom_score_adj %s", "Phone memory: total %lld MB, available %lld MB, receiver oom_score_adj %s"),
+    vlog("Phone memory: total %lld MB, available %lld MB, receiver oom_score_adj %s",
          total_kb >> 10, avail_kb >> 10, adj);
 }
 #endif
@@ -9443,7 +9434,7 @@ static void and_crash_init(void) {
 int main(int argc, char **argv) {
 #ifdef _WIN32
     AddVectoredExceptionHandler(1, crash_handler);
-    { const char *fu = getenv("VKR_FAKE_UPSCALE"); if (fu && *fu == '1') { vkr_set_upscaler(fake_upscale); vlog(JE("試験用：CPU で広げる（VKR_FAKE_UPSCALE）", "Test: upscaling on the CPU (VKR_FAKE_UPSCALE)")); } }
+    { const char *fu = getenv("VKR_FAKE_UPSCALE"); if (fu && *fu == '1') { vkr_set_upscaler(fake_upscale); vlog("Test: upscaling on the CPU (VKR_FAKE_UPSCALE)"); } }
     SetConsoleOutputCP(CP_UTF8);
     // PC で代役をするときは、画面取り込みなどの部品（暗黙のレイヤー）を挟まない。
     // OBS が起動している間、OBS の部品が vkCreateDevice から戻ってこなかった
@@ -9454,7 +9445,7 @@ int main(int argc, char **argv) {
     if (ex && *ex) {
         g_main_port = argc > 2 ? atoi(argv[2]) : VR_DEFAULT_PORT;
         vkr_set_token(getenv("VKR_LINK_TOKEN"));
-        if (!g_token_ok) vlog(JE("VKR_LINK_TOKEN が無い・読めないので、インターネット共有の口は全部断る", "VKR_LINK_TOKEN is missing or unreadable, so all internet sharing connections are refused"));
+        if (!g_token_ok) vlog("VKR_LINK_TOKEN is missing or unreadable, so all internet sharing connections are refused");
 #ifdef _WIN32
         WSADATA w;
         WSAStartup(MAKEWORD(2, 2), &w);
@@ -9478,7 +9469,7 @@ int main(int argc, char **argv) {
             }
         }
         vkr_set_token(getenv("VKR_LINK_TOKEN"));
-        if (!g_token_ok) vlog(JE("VKR_LINK_TOKEN が無い・読めないので、インターネット共有の口は全部断る", "VKR_LINK_TOKEN is missing or unreadable, so all internet sharing connections are refused"));
+        if (!g_token_ok) vlog("VKR_LINK_TOKEN is missing or unreadable, so all internet sharing connections are refused");
         g_main_port = argc > 2 ? atoi(argv[2]) : VR_DEFAULT_PORT;
 #ifdef _WIN32
         WSADATA w;
@@ -9489,7 +9480,7 @@ int main(int argc, char **argv) {
         pthread_t t;
         if (pthread_create(&t, NULL, hs_ticker, NULL) == 0) pthread_detach(t);
 #endif
-        vlog(JE("試験用：1 秒ごとに共有の網の口を探す（VKR_HOTSPOT）", "Test: looking for the sharing network port every second (VKR_HOTSPOT)"));
+        vlog("Test: looking for the sharing network port every second (VKR_HOTSPOT)");
     }
 #ifdef __ANDROID__
     and_crash_init();

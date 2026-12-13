@@ -93,14 +93,14 @@ static void rc_start(struct swapchain *sc, const char *why) {
     uint32_t fps = sc && sc->gap > 0 ? (uint32_t) (1000.0 / sc->gap + 0.5) : 60;
     VkResult r = rc_ctl(VR_REC_START, &st, fps, sc ? sc->w : 0, sc ? sc->h : 0);
     if (r != VK_SUCCESS || st.state != 1) {
-        say("録画を始められない（%d・状態 %u）", r, st.state);
+        say("failed to start recording (%d, state %u)", r, st.state);
         return;
     }
     g_rc.on = 1;
     g_rc.t0 = now_ms();
     g_rc.frames = 0;
     g_rc.stop_at = g_rc.secs > 0 && !g_rc.by_flag ? g_rc.t0 + g_rc.secs * 1000 : 0;
-    say("iPhone で録画を始めた（%s・%s・音 %s）", why, g_rc.codec == VR_REC_HEVC ? "HEVC" : "H.264", g_rc.audio ? "口 50063 の PC の音" : "なし");
+    say("started recording on iPhone (%s, %s, audio: %s)", why, g_rc.codec == VR_REC_HEVC ? "HEVC" : "H.264", g_rc.audio ? "PC audio on port 50063" : "none");
 }
 
 // 受け手から最後のファイルを持ち帰る（1 MB ずつ。持ち帰る間はアプリが止まるので、短い録画か終わるときに使う）
@@ -112,7 +112,7 @@ static void rc_fetch(const char *rpath) {
     char dst[MAX_PATH * 2];
     snprintf(dst, sizeof dst, "%s" PATH_SEP "%s", g_rc.fetch, base);
     FILE *f = fopen(dst, "wb");
-    if (!f) { say("録画：%s に書けない", dst); return; }
+    if (!f) { say("record: cannot write %s", dst); return; }
     uint64_t at = 0, total = 1;
     double t0 = now_ms();
     vr_buf b = { 0 }, out = { 0 };
@@ -130,8 +130,8 @@ static void rc_fetch(const char *rpath) {
     free(out.p);
     fclose(f);
     double ms = now_ms() - t0;
-    if (at == total) say("録画：%s に持ち帰った（%.1f MB・%.0f ms・%.1f MB/秒）", dst, at / 1048576.0, ms, ms > 0 ? at / 1048576.0 / (ms / 1000) : 0);
-    else say("録画：持ち帰りが途中で切れた（%llu / %llu バイト）", (unsigned long long) at, (unsigned long long) total);
+    if (at == total) say("record: fetched to %s (%.1f MB, %.0f ms, %.1f MB/s)", dst, at / 1048576.0, ms, ms > 0 ? at / 1048576.0 / (ms / 1000) : 0);
+    else say("record: fetch interrupted (%llu / %llu bytes)", (unsigned long long) at, (unsigned long long) total);
     if (at == total && !g_rc.keep) {
         rc_status st;
         rc_ctl(VR_REC_DELETE, &st, 0, 0, 0);
@@ -143,7 +143,7 @@ static void rc_stop(const char *why) {
     g_rc.on = 0;
     rc_status st;
     VkResult r = rc_ctl(VR_REC_STOP, &st, 0, 0, 0);
-    say("iPhone の録画を止めた（%s）：%s・%u x %u・%llu コマ（落とした %llu）・%.1f 秒・音 %.1f 秒・%.1f MB・%s", why, r == VK_SUCCESS && st.state == 0 ? "書けた" : "失敗",
+    say("stopped iPhone recording (%s): %s, %u x %u, %llu frames (dropped %llu), %.1f s, audio %.1f s, %.1f MB, %s", why, r == VK_SUCCESS && st.state == 0 ? "ok" : "failed",
         st.w, st.h, (unsigned long long) st.frames, (unsigned long long) st.dropped, st.dur_us / 1e6, st.asamples / 48000.0, st.bytes / 1048576.0, st.path);
     if (r == VK_SUCCESS && st.state == 0 && g_rc.fetch[0] && st.path[0]) rc_fetch(st.path);
 }
@@ -157,15 +157,15 @@ static void rc_tick(struct swapchain *sc) {
         g_rc.auto_done = 1;
         rc_start(sc, "IPHONE_VK_RECORD");
     }
-    if (g_rc.on && g_rc.stop_at > 0 && t >= g_rc.stop_at) rc_stop("決めた秒数が過ぎた");
+    if (g_rc.on && g_rc.stop_at > 0 && t >= g_rc.stop_at) rc_stop("duration reached");
     if (g_rc.flag[0] && t >= g_rc.next_check) {
         g_rc.next_check = t + 250;
         int exists = GetFileAttributesA(g_rc.flag) != INVALID_FILE_ATTRIBUTES;
         if (exists && !g_rc.on) {
             g_rc.by_flag = 1;
-            rc_start(sc, "印のファイルができた");
+            rc_start(sc, "flag file created");
         } else if (!exists && g_rc.on && g_rc.by_flag) {
-            rc_stop("印のファイルが消えた");
+            rc_stop("flag file removed");
         }
     }
 }
@@ -189,5 +189,5 @@ static void rc_frame(struct swapchain *sc, uint32_t j, uint64_t serial) {
 
 static void rc_swapchain_made(void) { InterlockedIncrement(&g_rc.live); }
 static void rc_swapchain_gone(void) {
-    if (InterlockedDecrement(&g_rc.live) <= 0) rc_stop("swapchain を全部片づけた");
+    if (InterlockedDecrement(&g_rc.live) <= 0) rc_stop("all swapchains destroyed");
 }

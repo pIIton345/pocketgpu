@@ -125,6 +125,8 @@ hint_v4l2() {
 
 out "$(M 'Android のスマホをマイクとカメラとして使います' 'Use the Android phone as a microphone and a camera')"
 out "$(M 'スマホの GPU は使いません。管理者権限は必要ありません。' 'The phone GPU is not used. No administrator rights are needed.')"
+check_kit_arch
+LOG+=("      family=$FAMILY kit=$KIT_PLATFORM")
 if [ "$WANT_CAMERA" = 0 ] && [ "$WANT_MIC" = 0 ] && [ "$SPEAKER" = 0 ]; then
     ng "$(M 'カメラもマイクもスピーカーも使わない設定になっています。' 'Camera, microphone, and speaker are all turned off.')"
     finish 2

@@ -117,6 +117,44 @@ family() {
 FAMILY=$(family)
 [ "$FAMILY" = fedora ] && [ -e /run/ostree-booted ] && FAMILY=ostree
 
+# ---- キットの種類（kit.ini の platform か、lib/ の中身から決める） ----
+KIT_PLATFORM=
+if [ -r "$KIT/tools/kit.ini" ]; then
+    while IFS='=' read -r k v; do
+        v=${v%$'\r'}
+        case "$k" in platform) KIT_PLATFORM=$v ;; esac
+    done < "$KIT/tools/kit.ini"
+fi
+KIT_ARCH=
+case "$KIT_PLATFORM" in
+linux-*) KIT_ARCH=${KIT_PLATFORM#linux-} ;;
+esac
+if [ -z "$KIT_ARCH" ]; then
+    if [ -r "$KIT/lib/aarch64/iphone_icd.aarch64.json" ] || [ -f "$KIT/lib/aarch64/libiphone_icd.so" ]; then
+        KIT_ARCH=aarch64
+    elif [ -r "$KIT/lib/x86_64/iphone_icd.x86_64.json" ] || [ -f "$KIT/lib/x86_64/libiphone_icd.so" ]; then
+        KIT_ARCH=x86_64
+    else
+        KIT_ARCH=x86_64
+    fi
+fi
+[ -n "$KIT_PLATFORM" ] || KIT_PLATFORM="linux-$KIT_ARCH"
+
+check_kit_arch() {
+    ARCH=$(uname -m)
+    if [ "$ARCH" != "$KIT_ARCH" ]; then
+        case "$ARCH" in
+        x86_64 | aarch64)
+            ng "$(M "このキットは $KIT_ARCH の PC 用です。この PC は $ARCH です。linux-$ARCH 版のキットをダウンロードしてください。" "This kit is for $KIT_ARCH PCs. This PC is $ARCH. Download the linux-$ARCH kit.")"
+            ;;
+        *)
+            ng "$(M "このキットは $KIT_ARCH の PC 用です。この PC は $ARCH です。対応しているのは linux-x86_64 と linux-aarch64 です。" "This kit is for $KIT_ARCH PCs. This PC is $ARCH. Supported Linux kits are linux-x86_64 and linux-aarch64.")"
+            ;;
+        esac
+        stop_here
+    fi
+}
+
 # adb を入れるコマンドを出す
 adb_install_hint() {
     case "$FAMILY" in

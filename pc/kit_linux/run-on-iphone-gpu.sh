@@ -24,8 +24,24 @@
 set -u
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
 KIT=$(dirname -- "$self")
-JSON="$KIT/lib/x86_64/iphone_icd.x86_64.json"
-JSON32="$KIT/lib/i386/iphone_icd.i386.json"
+KIT_ARCH=
+if [ -r "$KIT/tools/kit.ini" ]; then
+    while IFS='=' read -r k v; do
+        v=${v%$'\r'}
+        case "$k" in platform) case "$v" in linux-*) KIT_ARCH=${v#linux-} ;; esac ;; esac
+    done < "$KIT/tools/kit.ini"
+fi
+if [ -n "$KIT_ARCH" ] && [ -r "$KIT/lib/$KIT_ARCH/iphone_icd.$KIT_ARCH.json" ]; then
+    JSON="$KIT/lib/$KIT_ARCH/iphone_icd.$KIT_ARCH.json"
+elif [ -r "$KIT/lib/aarch64/iphone_icd.aarch64.json" ]; then
+    KIT_ARCH=aarch64
+    JSON="$KIT/lib/aarch64/iphone_icd.aarch64.json"
+else
+    KIT_ARCH=${KIT_ARCH:-x86_64}
+    JSON="$KIT/lib/$KIT_ARCH/iphone_icd.$KIT_ARCH.json"
+fi
+JSON32=
+[ "$KIT_ARCH" = x86_64 ] && JSON32="$KIT/lib/i386/iphone_icd.i386.json"
 PROBE="$KIT/bin/pgpu-probe"
 TOKEN_FILE="$KIT/tools/broker-token"
 
@@ -35,9 +51,9 @@ M() { if [ "$ja" = 1 ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
 pgpu_env() {
     export IPHONE_VK="${IPHONE_VK:-usb}"
-    # 32-bit games use the i386 driver. The Vulkan loader skips the driver of the other architecture.
+    # 32-bit games use the i386 driver (x86_64 kits only). The Vulkan loader skips the driver of the other architecture.
     local files="$JSON"
-    [ -r "$JSON32" ] && files="$JSON:$JSON32"
+    [ -n "$JSON32" ] && [ -r "$JSON32" ] && files="$JSON:$JSON32"
     if [ "${IPHONE_VK_ONLY:-1}" = 1 ]; then
         # VK_DRIVER_FILES is read by Vulkan loaders from 1.3.207, VK_ICD_FILENAMES by older ones.
         # Steam's container, pressure-vessel, reads both on the host and passes only this driver into the container.

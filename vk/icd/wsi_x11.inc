@@ -52,7 +52,7 @@ static int xcb_load(void) {
 #undef XS
             g_xcb.ok = ok;
         }
-        if (!g_xcb.ok) fprintf(stderr, "[iphone-vk] libxcb.so.1 を読めないので、窓に描けない\n");
+        if (!g_xcb.ok) fprintf(stderr, "[iphone-vk] cannot load libxcb.so.1; window presentation disabled\n");
     }
     ReleaseSRWLockExclusive(&g_xcb_lock);
     return g_xcb.ok;
@@ -117,16 +117,16 @@ static struct xwin *xw_open(xcb_connection_t *appc, Display *dpy, uint32_t win) 
         // 自分の口で見えない：アプリの口で描く（誤りはアプリに届きうる）
         c = appc ? appc : xlib_xcb(dpy);
         if (!c || !xw_geometry(c, win, &w, &h, &x->depth)) {
-            say("X の窓 0x%x が見えないので、描けない", win);
+            say("X window 0x%x is not visible; cannot draw", win);
             free(x);
             return NULL;
         }
         x->c = c;
-        say("自分の X の口でその窓が見えないので、アプリの口で描く");
+        say("window not visible on own X connection; drawing via app connection");
     }
     uint32_t mr = g_xcb.max_req(x->c); // 4 バイト単位
     x->maxbytes = mr > 64 ? (mr - 8) * 4 : 256 * 1024;
-    say("X の窓 0x%x（%u x %u・深さ %u・1 回で送れる %u KB）に描く", win, w, h, x->depth, x->maxbytes / 1024);
+    say("drawing to X window 0x%x (%u x %u, depth %u, max request %u KB)", win, w, h, x->depth, x->maxbytes / 1024);
     return x;
 }
 
@@ -154,7 +154,7 @@ static VkResult VKAPI_CALL create_xcb_surface(VkInstance inst, const VkXcbSurfac
     s->u.xcb.base.platform = VK_ICD_WSI_PLATFORM_XCB;
     s->u.xcb.connection = ci->connection;
     s->u.xcb.window = ci->window;
-    say("窓の口を作った（xcb・窓 0x%x）", (unsigned) ci->window);
+    say("created window surface (xcb, window 0x%x)", (unsigned) ci->window);
     *out = (VkSurfaceKHR) (uintptr_t) s;
     return VK_SUCCESS;
 }
@@ -166,7 +166,7 @@ static VkResult VKAPI_CALL create_xlib_surface(VkInstance inst, const VkXlibSurf
     s->u.xlib.base.platform = VK_ICD_WSI_PLATFORM_XLIB;
     s->u.xlib.dpy = ci->dpy;
     s->u.xlib.window = ci->window;
-    say("窓の口を作った（Xlib・窓 0x%lx）", (unsigned long) ci->window);
+    say("created window surface (Xlib, window 0x%lx)", (unsigned long) ci->window);
     *out = (VkSurfaceKHR) (uintptr_t) s;
     return VK_SUCCESS;
 }
@@ -223,13 +223,13 @@ static void win_draw(HWND hw, const uint8_t *px, uint32_t w, uint32_t h) {
     uint32_t ww = 0, wh = 0;
     uint8_t depth = 0;
     if (!xw_geometry(x->c, x->win, &ww, &wh, &depth)) {
-        if (!x->warned++) say("X の窓 0x%x が見えなくなった（閉じた）", x->win);
+        if (!x->warned++) say("X window 0x%x is no longer visible (closed)", x->win);
         if (g_xcb.has_error(x->c)) x->dead = 1;
         ReleaseSRWLockExclusive(&x->lk);
         return;
     }
     if (depth != 24 && depth != 32) {
-        if (!x->warned++) say("X の窓の深さ %u には描けない（24 か 32 ビットだけ）", depth);
+        if (!x->warned++) say("unsupported X window depth %u (only 24 or 32 bpp supported)", depth);
         ReleaseSRWLockExclusive(&x->lk);
         return;
     }
@@ -319,7 +319,7 @@ static int tj_load(void) {
             *(void **) &g_tj.destroy = dlsym(h, "tjDestroy");
             g_tj.ok = g_tj.init && g_tj.header && g_tj.decomp && g_tj.destroy;
         }
-        say("窓の絵の JPEG は %s でほどく", g_tj.ok ? "libturbojpeg" : "stb_image");
+        say("decoding window JPEG frames with %s", g_tj.ok ? "libturbojpeg" : "stb_image");
     }
     ReleaseSRWLockExclusive(&g_xcb_lock);
     return g_tj.ok;
